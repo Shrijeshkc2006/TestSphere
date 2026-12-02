@@ -1,21 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   FolderOpen, Plus, Globe, Monitor, Upload
 } from 'lucide-react';
 import { projectsApi } from '../api/client.js';
 import { Badge, EmptyState, SkeletonCard, PageHeader, SearchInput } from '../components/ui.jsx';
 
-function timeAgo(dt) {
-  if (!dt) return '—';
-  const diff = Date.now() - new Date(dt).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
+import { timeAgo } from '../api/time';
 
 const TYPE_CONFIG = {
   url: { label: 'Deployed URL', icon: Globe },
@@ -31,27 +22,14 @@ export default function ProjectsPage() {
   const [error, setError]       = useState('');
   const navigate = useNavigate();
 
-  const load = (q = '') => {
-    setLoading(true);
-    projectsApi.list(q)
-      .then(setProjects)
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const handleSearch = (e) => {
-    const q = e.target.value;
-    setSearch(q);
-    const t = setTimeout(() => load(q), 250);
-    return () => clearTimeout(t);
-  };
-
-  const filtered = projects.filter(p => {
-    if (typeFilter === 'all') return true;
-    return p.project_type === typeFilter;
-  });
+  useEffect(()=>{
+    let alive=true;
+    projectsApi.list().then(list=>{if(alive)setProjects(list);})
+      .catch(err=>{if(alive)setError(err.message);}).finally(()=>{if(alive)setLoading(false);});
+    return ()=>{alive=false;};
+  },[]);
+  const filtered=projects.filter(p=>(typeFilter==='all' || p.project_type===typeFilter) &&
+    [p.name,p.target_url].some(value=>value?.toLowerCase().includes(search.trim().toLowerCase())));
 
   return (
     <div className="main-area">
@@ -68,10 +46,10 @@ export default function ProjectsPage() {
 
       <div className="page-content">
         {/* Controls Toolbar */}
-        <div className="flex items-center justify-between gap-4 mb-4" style={{ flexWrap: 'wrap' }}>
+        <div className="list-toolbar flex items-center justify-between gap-4 mb-4">
           <SearchInput
             value={search}
-            onChange={handleSearch}
+            onChange={e=>setSearch(e.target.value)}
             placeholder="Search projects by name or URL…"
             maxWidth={320}
           />
@@ -119,107 +97,13 @@ export default function ProjectsPage() {
             }
           />
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
-            {filtered.map(p => {
-              const typeCfg = TYPE_CONFIG[p.project_type] || { label: p.project_type, icon: Globe };
-              const Icon = typeCfg.icon;
-
-              return (
-                <div
-                  key={p.id}
-                  className="card"
-                  style={{
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                  onClick={() => navigate(`/projects/${p.id}`)}
-                >
-                  <div>
-                    {/* Header: Type Pill & Status */}
-                    <div className="flex items-center justify-between mb-3">
-                      <div
-                        className="flex items-center gap-1.5"
-                        style={{
-                          fontSize: '0.6875rem',
-                          color: 'var(--text-muted)',
-                          background: 'var(--bg-elevated)',
-                          padding: '2px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: '1px solid var(--border-primary)',
-                        }}
-                      >
-                        <Icon size={12} style={{ color: 'var(--accent)' }} />
-                        <span>{typeCfg.label}</span>
-                      </div>
-                      <Badge status={p.status} />
-                    </div>
-
-                    {/* Title & Description */}
-                    <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
-                      {p.name}
-                    </h3>
-                    {p.description && (
-                      <p className="text-xs text-muted mb-2" style={{ lineClamp: 2, display: '-webkit-box', WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                        {p.description}
-                      </p>
-                    )}
-
-                    {/* Target URL or build info */}
-                    {p.target_url && (
-                      <div
-                        className="font-mono text-xs text-secondary truncate mb-2"
-                        style={{
-                          background: 'var(--bg-input)',
-                          padding: '3px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: '1px solid var(--border-subtle)',
-                        }}
-                      >
-                        {p.target_url}
-                      </div>
-                    )}
-
-                    {/* Framework Tags */}
-                    {(p.framework || p.package_manager) && (
-                      <div className="flex gap-1.5 mt-2" style={{ flexWrap: 'wrap' }}>
-                        {p.framework && (
-                          <span
-                            className="badge badge-neutral"
-                            style={{ fontSize: '0.65rem' }}
-                          >
-                            {p.framework}
-                          </span>
-                        )}
-                        {p.package_manager && (
-                          <span
-                            className="badge badge-neutral"
-                            style={{ fontSize: '0.65rem' }}
-                          >
-                            {p.package_manager}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Footer Metadata */}
-                  <div
-                    className="flex items-center justify-between mt-4"
-                    style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10 }}
-                  >
-                    <span className="text-xs text-muted font-mono">
-                      {p.total_runs || 0} run{(p.total_runs || 0) !== 1 ? 's' : ''}
-                    </span>
-                    <span className="text-xs text-muted">
-                      Updated {timeAgo(p.updated_at || p.created_at)}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <div className="project-directory">{filtered.map(p=>{
+            const {label,icon:Icon}=TYPE_CONFIG[p.project_type] || {label:p.project_type,icon:Globe};
+            return <Link to={'/projects/'+p.id} key={p.id} className="directory-row"><Icon size={20}/>
+              <span className="directory-name"><strong>{p.name}</strong><small>{[p.target_url,p.description].filter(Boolean).join(' · ') || label}</small></span>
+              <span className="directory-type">{[label,p.framework,p.package_manager].filter(Boolean).join(' · ')}</span>
+              <Badge status={p.status}/><small className="directory-time">{timeAgo(p.updated_at || p.created_at)}</small></Link>
+          })}</div>
         )}
       </div>
     </div>

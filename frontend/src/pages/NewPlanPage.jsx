@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import PlanFilm from '../components/PlanFilm';
+import BrowserSimulation from '../components/BrowserSimulation';
+import { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Sparkles, FileText, AlertTriangle, CheckCircle2,
+  Sparkles, FileText, CheckCircle2,
   Plus, Trash2, ArrowRight
 } from 'lucide-react';
 import { plansApi } from '../api/client.js';
+import { readPreferences } from '../api/preferences';
 import { Alert, Spinner, PageHeader } from '../components/ui.jsx';
 
 const ACTION_TYPES = [
@@ -81,8 +84,8 @@ function StepRow({ step, index, onChange, onDelete }) {
           <input
             className="input font-mono text-xs"
             placeholder="Text to fill or expected assertion value"
-            value={step.value || ''}
-            onChange={e => onChange(index, 'value', e.target.value)}
+            value={(['assert_url','assert_text'].includes(step.action_type) ? step.assertion : step.value) || ''}
+            onChange={e => onChange(index, ['assert_url','assert_text'].includes(step.action_type) ? 'assertion' : 'value', e.target.value)}
           />
         </div>
       </div>
@@ -100,12 +103,15 @@ export default function NewPlanPage() {
   const [error, setError] = useState('');
   const [generatedPlan, setGeneratedPlan] = useState(null);
   const [steps, setSteps] = useState([]);
+  const generatingRef = useRef(false);
 
   const handleGenerate = async () => {
-    if (!requirements.trim()) {
-      setError('Please provide natural language testing requirements.');
+    if (generatingRef.current || loading) return;
+    if (requirements.trim().length < 10) {
+      setError('Describe the journey in at least 10 characters.');
       return;
     }
+    generatingRef.current = true;
     setError('');
     setLoading(true);
     try {
@@ -118,8 +124,13 @@ export default function NewPlanPage() {
       setSteps(plan.steps.map(s => ({ ...s })));
       setName(plan.name);
     } catch (e) {
-      setError(e.message);
+      if (e.status === 429) {
+        setError(e.message || 'Gemini quota exceeded (429). Please wait before retrying; your existing plans and draft input are preserved.');
+      } else {
+        setError(e.message);
+      }
     } finally {
+      generatingRef.current = false;
       setLoading(false);
     }
   };
@@ -132,6 +143,7 @@ export default function NewPlanPage() {
     setError('');
     setLoading(true);
     try {
+      const defaults=readPreferences();
       const plan = await plansApi.create({
         project_id: projectId,
         name,
@@ -142,9 +154,11 @@ export default function NewPlanPage() {
           action_type: s.action_type,
           selector: s.selector,
           value: s.value,
-          timeout_ms: 30000,
-          retry_count: 2,
-          is_sensitive: false,
+          assertion: s.assertion,
+          description: s.description,
+          timeout_ms: s.timeout_ms ?? defaults.timeout_ms,
+          retry_count: s.retry_count ?? defaults.retry_count,
+          is_sensitive: s.is_sensitive ?? false,
         })),
       });
       navigate(`/plans/${plan.id}`);
@@ -180,16 +194,16 @@ export default function NewPlanPage() {
     <div className="main-area">
       <PageHeader
         title="New Test Plan"
-        subtitle="AI-synthesized or manually orchestrated Playwright verification workflow"
+        subtitle="Describe a user journey or build its browser actions step by step."
         back={() => navigate(`/projects/${projectId}`)}
       />
 
-      <div className="page-content" style={{ maxWidth: 740 }}>
+      <div className="page-content"><div className="plan-studio"><div>
         {/* Generation Mode Selector */}
-        <div className="flex gap-2 mb-5">
+        <div className="plan-switch flex gap-2 mb-5">
           {[
-            { id: 'ai', icon: Sparkles, label: 'AI Synthesis' },
-            { id: 'manual', icon: FileText, label: 'Manual Definition' },
+            { id: 'ai', icon: Sparkles, label: 'Write a requirement' },
+            { id: 'manual', icon: FileText, label: 'Build steps manually' },
           ].map(m => {
             const Icon = m.icon;
             const isSelected = mode === m.id;
@@ -228,42 +242,20 @@ export default function NewPlanPage() {
             <>
               <div className="form-group mb-4">
                 <label className="form-label" htmlFor="requirements">
-                  Testing Requirements *
+                  What should the browser test?
                 </label>
                 <p className="text-xs text-muted mb-2">
-                  Describe what you want to test in clear English. Mention targets, inputs, expectations, and error cases.
+                  Describe the action and the result you expect.
                 </p>
+                {!requirements && <button type="button" className="example-prompt" onClick={()=>setRequirements('Open the checkout page, click Place order, and verify that Order confirmed is visible.')}>Use checkout example ↗</button>}
                 <textarea
                   id="requirements"
-                  className="textarea font-mono"
+                  className="textarea brief-input"
                   rows={6}
-                  placeholder={`1. Navigate to /login\n2. Fill email with test@example.com and password with Secret123\n3. Click "Sign In"\n4. Assert URL redirects to /dashboard\n5. Verify navbar displays user avatar and profile name`}
+                  placeholder="A customer can place an order from checkout and see an order confirmation."
                   value={requirements}
                   onChange={e => setRequirements(e.target.value)}
                 />
-              </div>
-
-              <div
-                style={{
-                  background: 'var(--warning-bg)',
-                  border: '1px solid var(--warning-border)',
-                  borderRadius: 'var(--radius)',
-                  padding: '12px 14px',
-                  marginBottom: 20,
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                }}
-              >
-                <AlertTriangle size={15} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 1 }} />
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--warning)' }}>
-                    Safety &amp; Review Policy
-                  </div>
-                  <p className="text-xs text-muted mt-1" style={{ color: '#D4AF37' }}>
-                    AI-generated plans cannot execute destructive actions without explicit user approval. Every generated step must be reviewed and approved before running.
-                  </p>
-                </div>
               </div>
 
               <button
@@ -304,7 +296,7 @@ export default function NewPlanPage() {
                 <CheckCircle2 size={16} style={{ color: 'var(--success)', flexShrink: 0, marginTop: 1 }} />
                 <div>
                   <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--success)' }}>
-                    Synthesized {generatedPlan.steps?.length || 0} Test Steps
+                    {generatedPlan.ai_assumptions?.some(a=>/demo smoke test plan|fallback/i.test(a)) ? 'Fallback smoke plan' : 'Generated plan'} · {generatedPlan.total_test_cases || generatedPlan.test_cases?.length || 0} test cases · {generatedPlan.steps?.length || 0} steps
                   </div>
                   {generatedPlan.ai_assumptions?.length > 0 && (
                     <ul style={{ marginTop: 6, paddingLeft: 16 }}>
@@ -322,6 +314,35 @@ export default function NewPlanPage() {
                   )}
                 </div>
               </div>
+
+              {generatedPlan.test_cases?.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 8 }}>
+                    Generated Test Cases ({generatedPlan.total_test_cases || generatedPlan.test_cases.length})
+                  </h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto', paddingRight: 4 }}>
+                    {generatedPlan.test_cases.map((tc, i) => (
+                      <div key={tc.id || i} style={{ border: '1px solid var(--border-primary)', borderRadius: 'var(--radius)', padding: '10px 12px', background: 'var(--bg-elevated)' }}>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span style={{ fontWeight: 600, fontSize: '0.8125rem' }}>
+                            <code style={{ marginRight: 6, color: 'var(--accent)' }}>{tc.id}</code>
+                            {tc.name}
+                          </span>
+                          <span className="text-xs font-mono text-muted">
+                            {tc.test_type} · {tc.category} · {tc.priority}
+                          </span>
+                        </div>
+                        {tc.description && <p className="text-xs text-muted" style={{ marginBottom: 4 }}>{tc.description}</p>}
+                        {tc.expected_result && (
+                          <div className="text-xs" style={{ color: 'var(--success)' }}>
+                            Expected: {tc.expected_result}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 10 }}>
                 Synthesized Steps ({steps.length})
@@ -345,9 +366,10 @@ export default function NewPlanPage() {
                 </button>
                 <button
                   className="btn btn-primary btn-sm"
-                  onClick={() => navigate(`/plans/${generatedPlan.id}`)}
+                  disabled={loading || !steps.length || !name.trim()}
+                  onClick={() => name===generatedPlan.name && JSON.stringify(steps)===JSON.stringify(generatedPlan.steps) ? navigate(`/plans/${generatedPlan.id}`) : handleCreateManual()}
                 >
-                  Inspect &amp; Approve Plan <ArrowRight size={13} />
+                  {name===generatedPlan.name && JSON.stringify(steps)===JSON.stringify(generatedPlan.steps) ? 'Inspect & approve plan' : 'Save edited copy'} <ArrowRight size={13} />
                 </button>
               </div>
             </div>
@@ -414,8 +436,17 @@ export default function NewPlanPage() {
               </button>
             </div>
           )}
-        </div>
-      </div>
+        </div></div>
+        {mode==='ai' ? <div className="studio-monitor">
+          <PlanFilm key={generatedPlan?.id || 'example'} plan={generatedPlan} steps={steps}/>
+          {loading && <p role="status" className="generation-status"><Spinner size="sm"/> Requesting your plan…</p>}
+          {!generatedPlan && <details className="console-demo">
+            <summary>Try the example in a browser simulation</summary>
+            <BrowserSimulation />
+          </details>}
+        </div> : <aside className="plan-outline"><span>PLAN OUTLINE</span><h2>{name || 'Untitled plan'}</h2>
+          {steps.length ? <ol>{steps.map((s,i)=><li key={i}><strong>{s.title}</strong><small>{s.action_type}</small></li>)}</ol> : <p>{mode==='ai'?'Generated steps will appear here for review.':'Add a step to start building your browser journey.'}</p>}
+        </aside>}</div></div>
     </div>
   );
 }

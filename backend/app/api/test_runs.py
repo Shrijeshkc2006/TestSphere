@@ -1,13 +1,16 @@
 """Test runs router."""
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from sqlalchemy.orm import selectinload
 
+from app.config import settings
 from app.database import get_db
 from app.models import User, Project, TestPlan, TestRun, StepResult, RunStatus
 from app.schemas import TestRunCreate, TestRunOut
 from app.auth import get_current_user
+from app.services.playwright_connectivity import check_target_reachable_via_playwright
 
 router = APIRouter()
 
@@ -63,10 +66,11 @@ async def create_run(
     proj = await db.execute(
         select(Project).where(Project.id == data.project_id, Project.owner_id == current_user.id)
     )
-    if not proj.scalar_one_or_none():
+    project = proj.scalar_one_or_none()
+    if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Verify plan is approved if provided
+    # Verify plan belongs to project if provided
     if data.test_plan_id:
         plan_result = await db.execute(
             select(TestPlan).where(TestPlan.id == data.test_plan_id, TestPlan.project_id == data.project_id)
@@ -74,6 +78,20 @@ async def create_run(
         plan = plan_result.scalar_one_or_none()
         if not plan:
             raise HTTPException(status_code=404, detail="Test plan not found")
+
+    # Pre-run Playwright connectivity verification when executing locally (no remote Redis worker)
+    redis_up = settings.REDIS_AVAILABLE
+    if project.target_url and not redis_up:
+        probe = await asyncio.to_thread(
+            check_target_reachable_via_playwright,
+            project.target_url,
+            data.browser,
+        )
+        if not probe.reachable:
+            raise HTTPException(
+                status_code=502,
+                detail=probe.error or f"Target application '{project.target_url}' is unreachable from Playwright.",
+            )
 
     run = TestRun(
         project_id=data.project_id,
@@ -89,28 +107,34 @@ async def create_run(
 
     run_id = run.id
 
-    # Dispatch Celery task in background (falls back to direct execution if Redis unavailable)
+    # Dispatch Celery task in background if Redis is reachable; otherwise execute directly in a thread
     def _dispatch():
-        try:
-            from app.workers.tasks import run_test_plan
-            run_test_plan.delay(run_id)
-        except Exception as exc:
-            import structlog
-            _log = structlog.get_logger()
-            _log.warning("test_runs.celery_unavailable_running_direct", run_id=run_id, error=str(exc))
-            # Fallback: run directly in a thread
+        if redis_up:
             try:
-                import threading
-                from app.workers.tasks import _run_async, _execute_run
-                def _run_in_thread():
-                    try:
-                        _run_async(_execute_run(run_id, "direct"))
-                    except Exception as e2:
-                        _log.error("test_runs.direct_run_failed", run_id=run_id, error=str(e2))
-                t = threading.Thread(target=_run_in_thread, daemon=True)
-                t.start()
-            except Exception as e2:
-                _log.error("test_runs.dispatch_failed", run_id=run_id, error=str(e2))
+                from app.workers.tasks import run_test_plan
+                run_test_plan.delay(run_id)
+                return
+            except Exception as exc:
+                import structlog
+                structlog.get_logger().warning("test_runs.celery_unavailable_running_direct", run_id=run_id, error=str(exc))
+
+        try:
+            import threading
+            import structlog
+            from app.workers.tasks import _run_async, _execute_run
+            _log = structlog.get_logger()
+
+            def _run_in_thread():
+                try:
+                    _run_async(_execute_run(run_id, "direct"))
+                except Exception as e2:
+                    _log.error("test_runs.direct_run_failed", run_id=run_id, error=str(e2))
+
+            t = threading.Thread(target=_run_in_thread, daemon=True)
+            t.start()
+        except Exception as e2:
+            import structlog
+            structlog.get_logger().error("test_runs.dispatch_failed", run_id=run_id, error=str(e2))
 
     background_tasks.add_task(_dispatch)
 

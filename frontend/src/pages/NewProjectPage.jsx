@@ -245,48 +245,11 @@ export default function NewProjectPage() {
         back={() => navigate('/projects')}
       />
 
-      <div className="page-content" style={{ maxWidth: 680 }}>
-        {/* Step Progression Bar */}
-        <div className="flex items-center gap-2 mb-6" style={{ borderBottom: '1px solid var(--border-primary)', paddingBottom: 16 }}>
-          {STEPS.map((label, i) => {
-            const isCompleted = i < step;
-            const isCurrent = i === step;
-            return (
-              <div key={label} className="flex items-center gap-2">
-                <div
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 'var(--radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    fontFamily: 'var(--font-mono)',
-                    background: isCompleted ? 'var(--success-bg)' : isCurrent ? 'var(--accent-bg)' : 'var(--bg-elevated)',
-                    border: `1px solid ${isCompleted ? 'var(--success-border)' : isCurrent ? 'var(--accent-border)' : 'var(--border-primary)'}`,
-                    color: isCompleted ? 'var(--success)' : isCurrent ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
-                >
-                  {isCompleted ? <Check size={13} /> : i + 1}
-                </div>
-                <span
-                  style={{
-                    fontSize: '0.8125rem',
-                    fontWeight: isCurrent ? 600 : 450,
-                    color: isCurrent ? 'var(--text-primary)' : 'var(--text-muted)',
-                  }}
-                >
-                  {label}
-                </span>
-                {i < STEPS.length - 1 && (
-                  <div style={{ width: 28, height: 1, background: 'var(--border-primary)', margin: '0 4px' }} />
-                )}
-              </div>
-            );
-          })}
-        </div>
+      <div className="page-content"><div className="project-wizard">
+        <nav className="wizard-rail" aria-label="Project setup progress"><h2>Project setup</h2>{STEPS.map((label,i)=>
+          <button key={label} aria-current={i===step?'step':undefined} disabled={i>=step || saving} onClick={()=>setStep(i)}>
+            <span>{i<step?<Check size={14}/>:String(i+1).padStart(2,'0')}</span>{label}
+          </button>)}</nav><div className="wizard-form">
 
         <div className="card" style={{ padding: '24px' }}>
           {/* Step 0: Type Selector */}
@@ -575,7 +538,7 @@ export default function NewProjectPage() {
             </button>
           )}
         </div>
-      </div>
+      </div></div></div>
     </div>
   );
 }

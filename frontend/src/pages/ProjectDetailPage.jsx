@@ -5,7 +5,7 @@ import {
   ChevronRight, History, Settings2, Trash2, FileText, ExternalLink
 } from 'lucide-react';
 import { projectsApi, plansApi, runsApi } from '../api/client.js';
-import { Badge, Spinner, EmptyState, SkeletonCard, PageHeader, Alert, StatCard } from '../components/ui.jsx';
+import { Badge, Spinner, EmptyState, SkeletonCard, PageHeader, Alert } from '../components/ui.jsx';
 
 const TYPE_ICONS = { url: Globe, local_url: Monitor, zip_upload: Upload };
 const TYPE_LABELS = { url: 'Deployed URL', local_url: 'Local Dev Server', zip_upload: 'ZIP Archive' };
@@ -17,16 +17,7 @@ function msToHuman(ms) {
   return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
 }
 
-function timeAgo(dt) {
-  if (!dt) return '—';
-  const diff = Date.now() - new Date(dt).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
+import { timeAgo, apiDate } from '../api/time';
 
 function RunPassBar({ run }) {
   const total = run.total_steps || 1;
@@ -177,32 +168,7 @@ export default function ProjectDetailPage() {
       <div className="page-content">
         {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
-        {/* Stats Strip */}
-        <div className="stat-grid mb-6">
-          <StatCard
-            label="Total Runs"
-            value={totalRuns}
-            subtext="Recorded executions"
-          />
-          <StatCard
-            label="Pass Rate"
-            value={totalRuns ? `${passRate}%` : '—'}
-            subtext={totalRuns ? `${passedRuns} passed` : 'No runs recorded'}
-            color={totalRuns ? (passRate >= 80 ? 'green' : passRate >= 50 ? 'amber' : 'red') : ''}
-          />
-          <StatCard
-            label="Test Plans"
-            value={plans.length}
-            subtext={`${approvedPlans.length} approved for run`}
-            color="indigo"
-          />
-          <StatCard
-            label="Framework"
-            value={project?.framework || 'Custom'}
-            subtext={project?.package_manager ? `PM: ${project.package_manager}` : 'Runtime environment'}
-          />
-        </div>
-
+        <dl className="ledger-stats project-stats">{[['Recent runs',totalRuns],['Pass rate',totalRuns?passRate+'%':'—'],['Approved plans',approvedPlans.length+' / '+plans.length],['Framework',project.framework || '—']].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {/* Segmented Navigation Tabs */}
         <div className="tabs">
           {[
@@ -397,7 +363,7 @@ export default function ProjectDetailPage() {
                   ['Name', project?.name],
                   ['Type', TYPE_LABELS[project?.project_type]],
                   ['Status', project?.status],
-                  ['Created', new Date(project?.created_at).toLocaleString()],
+                  ['Created', apiDate(project?.created_at).toLocaleString()],
                   project?.target_url && ['Target URL', project.target_url],
                   project?.framework && ['Framework', project.framework],
                   project?.package_manager && ['Package Manager', project.package_manager],

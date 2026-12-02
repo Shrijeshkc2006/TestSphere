@@ -1,284 +1,161 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  FolderOpen, Plus, ChevronRight, Activity, ArrowUpRight,
-  Clock, Zap, CheckCircle2, XCircle
-} from 'lucide-react';
-import { projectsApi } from '../api/client.js';
-import { Badge, EmptyState, SkeletonCard, PageHeader, StatCard } from '../components/ui.jsx';
+import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { ArrowUpRight, Folder, Plus, ChevronRight } from "lucide-react";
+import { projectsApi } from "../api/client";
+import BrowserSimulation from "../components/BrowserSimulation";
+import { timeAgo } from "../api/time";
+import { Badge, PageHeader, Alert, SkeletonCard } from "../components/ui";
 
-function msToHuman(ms) {
-  if (!ms) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+function duration(ms) {
+  if (ms == null) return "—";
+  return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";
 }
-
-function timeAgo(dt) {
-  if (!dt) return '—';
-  const diff = Date.now() - new Date(dt).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
-function RunProgressMini({ passed, failed, total }) {
-  const t = total || 1;
-  const pPct = Math.round(((passed || 0) / t) * 100);
-  const fPct = Math.round(((failed || 0) / t) * 100);
+function SectionTitle({ title, to }) {
   return (
-    <div style={{ display: 'flex', height: 4, borderRadius: 2, overflow: 'hidden', background: 'var(--bg-elevated)', minWidth: 60, gap: 1 }}>
-      {pPct > 0 && <div style={{ width: `${pPct}%`, background: 'var(--success)' }} />}
-      {fPct > 0 && <div style={{ width: `${fPct}%`, background: 'var(--failure)' }} />}
+    <div className="ledger-heading">
+      <h2>{title}</h2>
+      <Link to={to}>
+        View all <ArrowUpRight size={14} />
+      </Link>
     </div>
   );
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState(null);
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const navigate = useNavigate();
-
+  const [workspace, setWorkspace] = useState(null),
+    [error, setError] = useState("");
   useEffect(() => {
-    Promise.allSettled([
-      projectsApi.dashboard(),
-      projectsApi.list(),
-    ])
-      .then(([dashRes, projRes]) => {
-        if (dashRes.status === 'fulfilled') setStats(dashRes.value);
-        else setError(dashRes.reason?.message || 'Failed to load dashboard metrics');
-
-        if (projRes.status === 'fulfilled') setProjects(projRes.value.slice(0, 5));
+    let live = true;
+    Promise.all([projectsApi.dashboard(), projectsApi.list()])
+      .then(([stats, projects]) => {
+        if (live) setWorkspace({ stats, projects });
       })
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
   }, []);
-
+  const stats = workspace?.stats;
   return (
     <div className="main-area">
       <PageHeader
-        title="Dashboard"
-        subtitle="Autonomous testing overview and execution health"
+        title="Overview"
+        subtitle="Testing activity across your projects."
         actions={
-          <button className="btn btn-primary btn-sm" onClick={() => navigate('/projects/new')}>
-            <Plus size={13} />
-            <span>New Project</span>
-          </button>
+          <Link className="btn btn-primary" to="/projects/new">
+            <Plus size={15} /> New project
+          </Link>
         }
       />
-
-      <div className="page-content">
-        {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <div className="stat-grid">
-              {[...Array(6)].map((_, i) => <SkeletonCard key={i} />)}
-            </div>
-          </div>
-        ) : error ? (
-          <div className="alert alert-error">{error}</div>
-        ) : stats ? (
+      <div className="page-content ledger">
+        {error ? (
+          <Alert type="error">{error}</Alert>
+        ) : !workspace ? (
+          <SkeletonCard />
+        ) : (
           <>
-            {/* Metric Cards Row */}
-            <div className="stat-grid mb-6">
-              <StatCard
-                label="Total Projects"
-                value={stats.total_projects}
-                subtext="Active test targets"
-                color="indigo"
-                icon={FolderOpen}
-              />
-              <StatCard
-                label="Total Runs"
-                value={stats.total_runs}
-                subtext="Playwright executions"
-                color=""
-                icon={Activity}
-              />
-              <StatCard
-                label="Pass Rate"
-                value={`${stats.pass_rate}%`}
-                subtext={stats.total_runs > 0 ? `${stats.pass_rate >= 80 ? 'Optimal' : 'Needs attention'}` : 'No runs yet'}
-                color={stats.pass_rate >= 80 ? 'green' : stats.pass_rate >= 50 ? 'amber' : 'red'}
-                icon={CheckCircle2}
-              />
-              <StatCard
-                label="Failed Runs"
-                value={stats.total_failed}
-                subtext={stats.total_failed === 0 ? 'Zero failures' : 'Requires review'}
-                color={stats.total_failed > 0 ? 'red' : 'green'}
-                icon={XCircle}
-              />
-              <StatCard
-                label="Avg Duration"
-                value={msToHuman(stats.avg_duration_ms)}
-                subtext="Execution latency"
-                color=""
-                icon={Clock}
-              />
-              <StatCard
-                label="Self-Healed"
-                value={stats.healed_steps}
-                subtext="Automated selector fixes"
-                color="amber"
-                icon={Zap}
-              />
-            </div>
-
-            {/* Split layout: Recent Runs (Main) + Recent Projects (Sidebar) */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 20 }}>
-              {/* Recent Runs Section */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <h2 style={{ fontSize: '0.875rem', fontWeight: 600 }}>Recent Test Runs</h2>
-                    <span className="badge badge-neutral" style={{ fontSize: '0.6875rem' }}>
-                      {stats.recent_runs.length}
-                    </span>
-                  </div>
-                  {stats.recent_runs.length > 0 && (
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => navigate('/runs')}
-                      style={{ fontSize: '0.75rem', color: 'var(--accent)' }}
-                    >
-                      View all runs <ArrowUpRight size={12} />
-                    </button>
-                  )}
+            <dl className="ledger-stats">
+              {[
+                ["Projects", stats.total_projects],
+                ["Runs", stats.total_runs],
+                ["Pass rate", stats.total_runs ? stats.pass_rate + "%" : "—"],
+                ["Failed runs", stats.total_failed],
+                ["Avg. duration", duration(stats.avg_duration_ms)],
+                ["Healed steps", stats.healed_steps],
+              ].map(([key, value]) => (
+                <div key={key}>
+                  <dt>{key}</dt>
+                  <dd>{value}</dd>
                 </div>
-
-                {stats.recent_runs.length === 0 ? (
-                  <EmptyState
-                    icon={FolderOpen}
-                    title="No test runs executed yet"
-                    description="Create a project, generate a test plan, and launch your first automated test run."
-                    action={
-                      <button className="btn btn-primary btn-sm" onClick={() => navigate('/projects/new')}>
-                        <Plus size={13} /> Create Project
-                      </button>
-                    }
-                  />
+              ))}
+            </dl>
+            <div className="ledger-columns">
+              <section>
+                <SectionTitle title="Recent runs" to="/runs" />
+                {stats.recent_runs.length ? (
+                  <ol className="execution-ledger">
+                    {stats.recent_runs.map((run) => (
+                      <li key={run.id}>
+                        <Link to={"/runs/" + run.id}>
+                          <i className={"history-dot state-" + run.status} />
+                          <div className="run-title">
+                            <strong>
+                              {workspace.projects.find(
+                                (p) => p.id === run.project_id,
+                              )?.name || "Test run"}
+                            </strong>
+                            <small>
+                              {run.id.slice(0, 8)} ·{" "}
+                              {timeAgo(run.started_at || run.created_at)} ·{" "}
+                              {run.passed_steps ?? 0}/{run.total_steps ?? 0}{" "}
+                              passed
+                            </small>
+                          </div>
+                          <span className="ledger-duration">
+                            {duration(run.duration_ms)}
+                          </span>
+                          <Badge status={run.status} />
+                          <ChevronRight size={14} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
                 ) : (
-                  <div className="table-container mb-6">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Run Identifier</th>
-                          <th>Status</th>
-                          <th>Step Distribution</th>
-                          <th>Duration</th>
-                          <th>Executed</th>
-                          <th style={{ width: 40 }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {stats.recent_runs.map(run => (
-                          <tr
-                            key={run.id}
-                            className="clickable"
-                            onClick={() => navigate(`/runs/${run.id}`)}
-                          >
-                            <td>
-                              <span className="font-mono text-xs" style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                {run.id.slice(0, 8)}…
-                              </span>
-                            </td>
-                            <td>
-                              <Badge status={run.status} />
-                            </td>
-                            <td>
-                              <div className="flex items-center gap-2">
-                                <RunProgressMini
-                                  passed={run.passed_steps}
-                                  failed={run.failed_steps}
-                                  total={run.total_steps}
-                                />
-                                <span className="font-mono text-xs">
-                                  <span style={{ color: 'var(--success)', fontWeight: 500 }}>{run.passed_steps || 0}</span>
-                                  <span style={{ color: 'var(--text-muted)' }}>/</span>
-                                  <span style={{ color: run.failed_steps > 0 ? 'var(--failure)' : 'var(--text-muted)', fontWeight: run.failed_steps > 0 ? 600 : 400 }}>
-                                    {run.failed_steps || 0}
-                                  </span>
-                                  <span style={{ color: 'var(--text-muted)' }}>/</span>
-                                  <span style={{ color: 'var(--text-muted)' }}>{run.total_steps || 0}</span>
-                                </span>
-                              </div>
-                            </td>
-                            <td className="font-mono text-xs text-muted">
-                              {msToHuman(run.duration_ms)}
-                            </td>
-                            <td className="text-xs text-muted">
-                              {timeAgo(run.started_at || run.created_at)}
-                            </td>
-                            <td>
-                              <ChevronRight size={13} style={{ color: 'var(--text-muted)' }} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="ledger-empty">
+                    <h3>No runs yet</h3>
+                    <p>Approve a test plan to run your first browser test.</p>
+                    <Link
+                      to={
+                        workspace.projects.length ? "/plans" : "/projects/new"
+                      }
+                    >
+                      {workspace.projects.length
+                        ? "Open test plans"
+                        : "Create a project"}{" "}
+                      →
+                    </Link>
                   </div>
                 )}
-              </div>
-
-              {/* Recent Projects Section */}
-              {projects.length > 0 && (
-                <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 style={{ fontSize: '0.875rem', fontWeight: 600 }}>Active Projects</h2>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => navigate('/projects')}
-                      style={{ fontSize: '0.75rem', color: 'var(--accent)' }}
+              </section>
+              <section>
+                <SectionTitle title="Projects" to="/projects" />
+                {workspace.projects.length ? (
+                  workspace.projects.slice(0, 5).map((p) => (
+                    <Link
+                      className="ledger-project"
+                      key={p.id}
+                      to={"/projects/" + p.id}
                     >
-                      All projects <ArrowUpRight size={12} />
-                    </button>
+                      <Folder size={19} />
+                      <span>
+                        <strong>{p.name}</strong>
+                        <small>
+                          {p.target_url ||
+                            p.framework ||
+                            "Uploaded application"}
+                        </small>
+                      </span>
+                      <ChevronRight size={14} />
+                    </Link>
+                  ))
+                ) : (
+                  <div className="ledger-empty">
+                    <p>
+                      Connect a URL or upload an application to create your
+                      first project.
+                    </p>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-                    {projects.map(p => (
-                      <div
-                        key={p.id}
-                        className="card"
-                        style={{ cursor: 'pointer', padding: '14px 16px' }}
-                        onClick={() => navigate(`/projects/${p.id}`)}
-                      >
-                        <div className="flex items-center justify-between mb-2">
-                          <span
-                            className="badge badge-neutral"
-                            style={{ fontSize: '0.65rem', textTransform: 'uppercase' }}
-                          >
-                            {p.project_type?.replace('_', ' ')}
-                          </span>
-                          <Badge status={p.status} />
-                        </div>
-                        <h3 style={{ fontSize: '0.875rem', marginBottom: 4, fontWeight: 600 }}>
-                          {p.name}
-                        </h3>
-                        {p.target_url && (
-                          <div className="font-mono text-xs text-muted truncate mb-2">
-                            {p.target_url}
-                          </div>
-                        )}
-                        <div
-                          className="flex items-center justify-between mt-3"
-                          style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }}
-                        >
-                          <span className="text-xs text-muted">
-                            {p.total_runs || 0} run{(p.total_runs || 0) !== 1 ? 's' : ''}
-                          </span>
-                          <span className="text-xs text-muted">{timeAgo(p.updated_at)}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                )}
+              </section>
             </div>
+            <details className="console-demo">
+              <summary>Try a browser test · example simulation</summary>
+              <BrowserSimulation />
+            </details>
           </>
-        ) : null}
+        )}
       </div>
     </div>
   );

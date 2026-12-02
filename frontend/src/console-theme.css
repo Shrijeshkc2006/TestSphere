@@ -1,0 +1,159 @@
+/* Workspace and authentication use their own palette so public pages can keep theirs. */
+:where(.app-shell, .auth-page) {
+  color-scheme: dark;
+  --bg-main: #0c0f15;
+  --bg-card: #141923;
+  --bg-sidebar: #10141c;
+  --bg-elevated: #191f2b;
+  --bg-subtle: #151b26;
+  --bg-muted: #202938;
+  --bg-input: #10151e;
+  --border-primary: #303949;
+  --border-subtle: #242c39;
+  --border-strong: #58677d;
+  --text-primary: #edf1f7;
+  --text-secondary: #c1cad7;
+  --text-muted: #9aa8bd;
+  --accent: #90bbff;
+  --accent-hover: #bbd6ff;
+  --accent-active: #6ba7ff;
+  --accent-bg: #1b304e;
+  --accent-subtle: #172337;
+  --accent-border: #42648d;
+  --accent-light: #254061;
+  --orange: #ffb178;
+  --success: #91ddbb;
+  --success-bg: #142e27;
+  --success-border: #30564a;
+  --failure: #ffaaa4;
+  --failure-bg: #361f28;
+  --failure-border: #6a3d49;
+  --warning: #ffc08a;
+  --warning-bg: #322419;
+  --warning-border: #66462b;
+  --info: #a9caff;
+  --info-bg: #172940;
+  --info-border: #3a587a;
+  --healed: #c9b4ef;
+  --healed-bg: #2b223b;
+  --healed-border: #514169;
+  --gray-50: var(--bg-subtle);
+  --gray-100: var(--bg-elevated);
+  --gray-200: var(--border-primary);
+  --gray-300: var(--border-strong);
+  --gray-400: var(--text-muted);
+  --gray-500: var(--text-muted);
+  --gray-600: var(--text-secondary);
+  --gray-700: var(--text-secondary);
+  --gray-800: var(--text-primary);
+  --radius-lg: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-main);
+}
+.app-shell .workspace-bar, .app-shell .workspace-bar nav.is-open { background: var(--bg-sidebar); }
+.app-shell .workspace-bar nav a.active { border-color: var(--orange); }
+.app-shell .page-header { background: transparent; }
+.app-shell .content-area { background: radial-gradient(ellipse 75% 360px at 85% 0%, #142135, transparent), var(--bg-main); }
+.app-shell .btn-primary, .auth-page .btn-primary { background: var(--orange); border-color: var(--orange); color: #23170e; }
+.app-shell .btn-primary:hover, .auth-page .btn-primary:hover { background: #ffd0a9; border-color: #ffd0a9; color: #201207; }
+:is(.app-shell, .auth-page) :is(button, a):focus-visible { outline-color: var(--accent); }
+.app-shell .table-container th { background: var(--bg-elevated); }
+.app-shell .directory-row > svg, .app-shell .ledger-project > svg:first-child { color: var(--accent); }
+.app-shell .plan-switch .btn-primary { background: var(--accent-bg); color: var(--text-primary); }
+.app-shell :is(.plan-outline, .wizard-rail) { border-color: var(--accent-border); }
+.app-shell .event-console, .app-shell .code-block { background: #10151f; border: 1px solid var(--border-primary); }
+.app-shell .badge { box-shadow: inset 0 0 0 1px #b4c9e41c; }
+.app-shell .step-track i { background: var(--bg-muted); }
+.app-shell .step-track .segment-running { background: var(--accent); animation: signal 1.8s ease-in-out infinite; }
+.app-shell .step-track .segment-passed { background: var(--success); }
+.app-shell .step-track .segment-failed { background: var(--failure); }
+.app-shell .step-track .segment-healed { background: var(--healed); }
+body .auth-page { background: radial-gradient(ellipse at 65% 0%, #1a2b45, transparent 59%), var(--bg-main); }
+.auth-page .auth-card { background: var(--bg-card); }
+
+.ledger .ledger-stats {
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  padding: 20px clamp(12px, 2vw, 24px);
+  margin-bottom: 28px;
+}
+.ledger .ledger-columns { gap: 20px; }
+.ledger-columns > section { border: 1px solid var(--border-primary); background: var(--bg-card); border-radius: var(--radius-lg); padding: 18px; min-width: 0; }
+.console-demo { margin-top: 23px; border: 1px solid var(--border-primary); border-radius: var(--radius-lg); background: var(--bg-card); }
+.console-demo > summary { cursor: pointer; padding: 14px 18px; color: var(--text-secondary); font-size: 14px; }
+.console-demo[open] > summary { border-bottom: 1px solid var(--border-primary); }
+.browser-simulation {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 20px;
+  padding: 18px;
+}
+.sim-browser {
+  overflow: hidden;
+  border: 1px solid var(--border-primary);
+  border-radius: 9px;
+  background: #101725;
+}
+.sim-address, .sim-confirmation, .sim-actions { display: flex; align-items: center; gap: 8px; }
+.sim-address {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-primary);
+  font: 12px var(--font-mono);
+  color: var(--accent);
+}
+.sim-viewport { padding: 20px; }
+.sim-viewport h3 { color: var(--text-primary); font-size: 22px; }
+.sim-viewport > p { color: var(--text-muted); font-size: 13px; }
+.sim-viewport .sim-confirmation { color: var(--success); margin-top: 14px; }
+.sim-product { display: flex; gap: 12px; justify-content: space-between; padding: 12px 0; }
+.sim-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px dashed var(--orange);
+  border-radius: 5px;
+  padding: 8px 12px;
+  color: var(--orange);
+  animation: target-highlight 2.4s ease infinite;
+}
+@keyframes target-highlight {
+  50% { box-shadow: 0 0 0 4px #ffb17821; }
+}
+.sim-notes { min-width: 0; }
+.sim-notes ol { list-style: none; }
+.sim-notes li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.sim-notes li > span { width: 15px; text-align: center; }
+.sim-notes li > svg { color: var(--success); }
+.sim-notes li[aria-current] { background: var(--accent-subtle); color: var(--accent); }
+.sim-command {
+  min-height: 64px;
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--border-primary);
+  background: #0f1520;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.sim-command code { white-space: normal; padding: 0; border: none; background: transparent; }
+.sim-actions { flex-wrap: wrap; }
+.studio-monitor .browser-simulation { grid-template-columns: 1fr; }
+@media (max-width: 680px) { .browser-simulation { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .sim-target { animation: none; } }
+.app-shell .film-tabs button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
+.app-shell .film-screen header small { color: var(--orange); }
+.app-shell .film-clock :is(b, [data-complete="true"]) { background: var(--orange); }
+.app-shell .syntax-string { color: var(--orange); }
+.app-shell .film-node { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.app-shell .frame-1 .film-line::after { background: var(--accent-border); }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .step-track .segment-running { animation: none; }
+}

@@ -4,21 +4,13 @@ import { FileText, Plus, Play, ChevronRight } from 'lucide-react';
 import { projectsApi, plansApi, runsApi } from '../api/client.js';
 import { Badge, EmptyState, SkeletonCard, PageHeader, SearchInput } from '../components/ui.jsx';
 
-function timeAgo(dt) {
-  if (!dt) return '—';
-  const diff = Date.now() - new Date(dt).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
+import { timeAgo } from '../api/time';
 
 export default function TestPlansPage() {
   const navigate = useNavigate();
   const [plans, setPlans] = useState([]);
   const [projects, setProjects] = useState([]);
+  const [targetProject,setTargetProject]=useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -29,6 +21,7 @@ export default function TestPlansPage() {
       try {
         const projs = await projectsApi.list();
         setProjects(projs);
+        setTargetProject(projs[0]?.id || '');
         const allPlans = (
           await Promise.allSettled(
             projs.map(p =>
@@ -66,7 +59,7 @@ export default function TestPlansPage() {
       p.name?.toLowerCase().includes(search.toLowerCase()) ||
       p._projectName?.toLowerCase().includes(search.toLowerCase()) ||
       p.requirements?.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = statusFilter === 'all' || p.status === statusFilter;
+    const matchesStatus = statusFilter === 'all' || p.status === statusFilter || (statusFilter==='pending_review' && p.status==='draft');
     return matchesSearch && matchesStatus;
   });
 
@@ -80,12 +73,13 @@ export default function TestPlansPage() {
         subtitle={`${plans.length} plan${plans.length !== 1 ? 's' : ''} across ${projects.length} project${projects.length !== 1 ? 's' : ''}`}
         actions={
           projects.length > 0 ? (
+            <div className="plan-project-choice">{projects.length>1 && <select className="select" aria-label="Project for new plan" value={targetProject} onChange={e=>setTargetProject(e.target.value)}>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>}
             <button
               className="btn btn-primary btn-sm"
-              onClick={() => navigate(`/projects/${projects[0].id}/plans/new`)}
+              onClick={() => navigate(`/projects/${targetProject}/plans/new`)}
             >
               <Plus size={13} /> New Test Plan
-            </button>
+            </button></div>
           ) : (
             <button
               className="btn btn-primary btn-sm"
@@ -99,7 +93,7 @@ export default function TestPlansPage() {
 
       <div className="page-content">
         {/* Controls Bar */}
-        <div className="flex items-center justify-between gap-4 mb-4" style={{ flexWrap: 'wrap' }}>
+        <div className="list-toolbar flex items-center justify-between gap-4 mb-4">
           <SearchInput
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -144,7 +138,7 @@ export default function TestPlansPage() {
               !search && projects.length > 0 && (
                 <button
                   className="btn btn-primary btn-sm"
-                  onClick={() => navigate(`/projects/${projects[0].id}/plans/new`)}
+                  onClick={() => navigate(`/projects/${targetProject}/plans/new`)}
                 >
                   <Plus size={13} /> Create Test Plan
                 </button>

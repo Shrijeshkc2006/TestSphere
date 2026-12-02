@@ -2,10 +2,11 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2, XCircle, Clock, Loader2, SkipForward, Zap,
-  ChevronDown, ChevronUp, Image, Video, FileText, Download, X, RefreshCw
+  ChevronDown, ChevronUp, X, RefreshCw
 } from 'lucide-react';
-import { runsApi, artifactsApi, connectRunSocket } from '../api/client.js';
-import { Badge, Spinner, Alert, PageHeader, StatCard } from '../components/ui.jsx';
+import { runsApi, connectRunSocket } from '../api/client.js';
+import ArtifactControl from '../components/ArtifactControl';
+import { Badge, Spinner, Alert, PageHeader } from '../components/ui.jsx';
 
 const STATUS_ICONS = {
   pending:  <Clock size={13} style={{ color: 'var(--text-muted)' }} />,
@@ -106,7 +107,7 @@ function StepResultRow({ step }) {
               fontSize: '0.65rem',
             }}
           >
-            <Zap size={10} /> {step.heal_attempts.length} healed
+            <Zap size={10} /> {step.heal_attempts.length} repair attempts
           </span>
         )}
 
@@ -146,7 +147,7 @@ function StepResultRow({ step }) {
               <code
                 style={{
                   fontSize: '0.75rem',
-                  color: '#FFA5A5',
+                  color: 'var(--failure)',
                   display: 'block',
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-all',
@@ -174,7 +175,7 @@ function StepResultRow({ step }) {
               <div style={{ fontWeight: 600, fontSize: '0.75rem', color: 'var(--warning)', marginBottom: 4 }}>
                 AI ROOT CAUSE DIAGNOSIS
               </div>
-              <p style={{ fontSize: '0.8125rem', color: '#FCD34D', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--warning)', lineHeight: 1.5 }}>
                 {step.ai_explanation}
               </p>
             </div>
@@ -233,18 +234,7 @@ function StepResultRow({ step }) {
               </div>
               <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
                 {step.artifacts.filter(a => a.kind === 'screenshot').map(art => (
-                  <a
-                    key={art.id}
-                    href={artifactsApi.downloadUrl(art.id)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary btn-sm"
-                    style={{ fontSize: '0.75rem' }}
-                  >
-                    <Image size={12} style={{ color: 'var(--accent)' }} />
-                    <span>{art.filename}</span>
-                    {art.is_on_failure && <span style={{ color: 'var(--failure)' }}>[FAIL]</span>}
-                  </a>
+                  <ArtifactControl key={art.id} artifact={art}/>
                 ))}
               </div>
             </div>
@@ -265,7 +255,9 @@ function StepResultRow({ step }) {
             </details>
           )}
 
-          {/* Step Execution Logs */}
+        {[['Browser console',step.console_errors],['Failed requests',step.failed_network_requests]].map(([label,items])=>
+          items?.length>0 && <details key={label}><summary>{label} ({items.length})</summary><pre className="code-block">{items.map(item=>typeof item==='string'?item:JSON.stringify(item,null,2)).join('\n')}</pre></details>)}
+        {/* Step Execution Logs */}
           {step.logs?.length > 0 && (
             <details style={{ marginTop: 6 }}>
               <summary
@@ -310,71 +302,45 @@ export default function RunDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  const wsRef = useRef(null);
-  const pollRef = useRef(null);
-
+  const [events,setEvents]=useState([]);
+  const [connected,setConnected]=useState(false);
+  const requestNumber=useRef(0);
   const fetchRun = useCallback(async () => {
+    const ticket=++requestNumber.current;
     try {
-      const r = await runsApi.get(runId);
-      setRun(r);
-      return r;
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [runId]);
+      const updated=await runsApi.get(runId);
+      if(ticket===requestNumber.current){setRun(updated);setError('');}
+    } catch(e){if(ticket===requestNumber.current)setError(e.message);}
+    finally{if(ticket===requestNumber.current)setLoading(false);}
+  },[runId]);
 
-  useEffect(() => {
-    fetchRun().then(r => {
-      if (!r) return;
-      const ws = connectRunSocket(
-        runId,
-        (msg) => {
-          if (msg.type?.includes('update') || msg.type?.startsWith('run.') || msg.type?.startsWith('step.')) {
-            fetchRun();
-          }
-        },
-        () => {
-          if (r?.status === 'running' || r?.status === 'queued') {
-            pollRef.current = setInterval(() => {
-              fetchRun().then(updated => {
-                if (updated?.status !== 'running' && updated?.status !== 'queued') {
-                  clearInterval(pollRef.current);
-                }
-              });
-            }, 3000);
-          }
-        }
-      );
-      wsRef.current = ws;
-    });
+  useEffect(()=>{
+    setRun(null);setLoading(true);setEvents([]);setConnected(false);
+    fetchRun();
+    const counter=requestNumber;
+    return ()=>{counter.current++;};
+  },[fetchRun]);
+  const active=run?.id===runId && ['queued','running'].includes(run.status);
+  useEffect(()=>{
+    if(!active)return;
+    let alive=true;
+    const socket=connectRunSocket(runId,msg=>{
+      if(!alive || !/^(run|step)[.]/.test(msg.type || ''))return;
+      setConnected(true);
+      setEvents(items=>[...items.slice(-39),{type:msg.type,title:msg.title,status:msg.status,time:new Date().toLocaleTimeString()}]);
+      fetchRun();
+    },()=>{if(alive)setConnected(false);});
+    const timer=setInterval(fetchRun,3500);
+    return ()=>{alive=false;clearInterval(timer);socket.close();};
+  },[runId,active,fetchRun]);
 
-    return () => {
-      wsRef.current?.close();
-      clearInterval(pollRef.current);
-    };
-  }, [runId, fetchRun]);
-
-  useEffect(() => {
-    if (run?.status === 'queued' || run?.status === 'running') {
-      if (!pollRef.current) {
-        pollRef.current = setInterval(() => {
-          fetchRun().then(updated => {
-            if (updated?.status !== 'running' && updated?.status !== 'queued') {
-              clearInterval(pollRef.current);
-              pollRef.current = null;
-            }
-          });
-        }, 2000);
-      }
-    } else {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, [run?.status, fetchRun]);
-
-  useEffect(() => () => clearInterval(pollRef.current), []);
+  // The worker commits the terminal status before it commits the evidence files.
+  const waitingForReports = ['passed','failed'].includes(run?.status) && !run?.artifacts?.some(a=>a.kind.startsWith('report_'));
+  useEffect(()=>{
+    if(!waitingForReports) return;
+    const timers=[1000,3000,6500,12000,24000].map(delay=>setTimeout(fetchRun,delay));
+    return ()=>timers.forEach(clearTimeout);
+  },[waitingForReports,fetchRun]);
 
   const handleCancel = async () => {
     setCancelling(true);
@@ -414,14 +380,11 @@ export default function RunDetailPage() {
   const passed = run?.passed_steps || 0;
   const failed = run?.failed_steps || 0;
   const healed = run?.healed_steps || 0;
-  const skipped = total > (passed + failed) ? total - (passed + failed) : 0;
+  const skipped = run?.step_results?.filter(step=>step.status==='skipped').length || 0;
   const passRate = total > 0 ? Math.round((passed / total) * 100) : 0;
   const isActive = run?.status === 'running' || run?.status === 'queued';
 
-  const screenshots = run?.artifacts?.filter(a => a.kind === 'screenshot') || [];
-  const videos = run?.artifacts?.filter(a => a.kind === 'video') || [];
-  const traces = run?.artifacts?.filter(a => a.kind === 'trace') || [];
-  const reports = run?.artifacts?.filter(a => ['report_html', 'report_junit', 'report_json'].includes(a.kind)) || [];
+  const artifacts = run?.artifacts || [];
 
   return (
     <div className="main-area">
@@ -458,97 +421,14 @@ export default function RunDetailPage() {
       <div className="page-content">
         {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
-        {/* Live Active Execution Banner */}
-        {isActive && (
-          <div
-            style={{
-              background: 'var(--info-bg)',
-              border: '1px solid var(--info-border)',
-              borderRadius: 'var(--radius)',
-              padding: '12px 14px',
-              marginBottom: 16,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-            }}
-          >
-            <Loader2 size={16} style={{ color: 'var(--info)', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
-            <div>
-              <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--info)' }}>
-                {run?.status === 'queued' ? 'Run Queued — Waiting for Worker Container' : 'Live Playwright Execution in Progress'}
-              </div>
-              <div className="text-xs text-muted mt-0.5">
-                Streaming step status via WebSocket with real-time locator healing
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Metric Cards Row */}
-        <div className="stat-grid mb-6">
-          <StatCard
-            label="Total Steps"
-            value={total}
-            subtext="Target assertions"
-          />
-          <StatCard
-            label="Passed"
-            value={passed}
-            subtext={total > 0 ? `${passRate}% of plan` : '—'}
-            color="green"
-          />
-          <StatCard
-            label="Failed"
-            value={failed}
-            subtext={failed === 0 ? 'Zero errors' : 'Action failed'}
-            color={failed > 0 ? 'red' : 'green'}
-          />
-          <StatCard
-            label="Skipped"
-            value={skipped}
-            subtext="Bypassed or remaining"
-            color=""
-          />
-          <StatCard
-            label="Healed"
-            value={healed}
-            subtext="Self-healing applied"
-            color="amber"
-          />
-          <StatCard
-            label="Pass Rate"
-            value={total > 0 ? `${passRate}%` : '—'}
-            color={total > 0 ? (passRate >= 80 ? 'green' : passRate >= 50 ? 'amber' : 'red') : ''}
-          />
-          <StatCard
-            label="Duration"
-            value={msToHuman(run?.duration_ms)}
-            subtext={run?.completed_at ? 'Completed' : 'Running'}
-          />
-        </div>
-
-        {/* Visual Progress Breakdown Bar */}
-        {total > 0 && (
-          <div className="card mb-6" style={{ padding: '12px 16px' }}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-mono text-muted">
-                EXECUTION PROGRESS: {passed + failed}/{total} STEPS
-              </span>
-              <span className="text-xs font-mono text-secondary">
-                {Math.round(((passed + failed) / total) * 100)}%
-              </span>
-            </div>
-            <div style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'var(--bg-elevated)', gap: 1 }}>
-              {passed > 0 && (
-                <div style={{ width: `${(passed / total) * 100}%`, background: 'var(--success)', transition: 'width 0.4s' }} />
-              )}
-              {failed > 0 && (
-                <div style={{ width: `${(failed / total) * 100}%`, background: 'var(--failure)', transition: 'width 0.4s' }} />
-              )}
-            </div>
-          </div>
-        )}
-
+        <section className="run-overview"><span>{isActive?'EXECUTION MONITOR':'EXECUTION REPORT'}</span>
+          <h2>{isActive ? (run?.status==='queued'?'Waiting for a worker':'Test in progress') : 'Run '+run?.status}</h2>
+          <p>{run?.step_results?.find(s=>s.status==='running')?.title || (total ? passed+' of '+total+' steps passed' : 'Awaiting step results')}</p>
+          {run?.step_results?.length>0 && <div className="step-track">{run.step_results.map(step=><i className={'segment-'+step.status} title={step.title+' · '+step.status} key={step.id}/>)}</div>}
+        </section>
+        {isActive && <p role="status" className="generation-status"><Spinner size="sm"/>{connected?'Live stream connected':'Checking execution status'}</p>}
+        {events.length>0 && <section className="event-console" aria-label="Execution events"><h2>Execution events</h2>{events.slice(-6).map((ev,i)=><div key={i}><time>{ev.time}</time><span>{ev.title || ev.type}</span><strong>{ev.status}</strong></div>)}</section>}
+        <dl className="ledger-stats report-stats">{[['Steps',total],['Passed',passed],['Failed',failed],['Skipped',skipped],['Healed',healed],['Pass rate',total?passRate+'%':'—'],['Duration',msToHuman(run?.duration_ms)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {/* Global Error Banner */}
         {run?.error_message && (
           <Alert type="error" style={{ marginBottom: 16 }}>
@@ -586,57 +466,7 @@ export default function RunDetailPage() {
         )}
 
         {/* Artifacts & Evidence Gallery */}
-        {(screenshots.length > 0 || videos.length > 0 || traces.length > 0 || reports.length > 0) && (
-          <div style={{ marginTop: 28 }}>
-            <h2 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 12 }}>
-              Execution Artifacts &amp; Test Reports
-            </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
-              {[...screenshots, ...videos, ...traces, ...reports].map(art => {
-                const icons = {
-                  screenshot: Image,
-                  video: Video,
-                  trace: FileText,
-                  report_html: FileText,
-                  report_junit: FileText,
-                  report_json: FileText,
-                };
-                const ArtIcon = icons[art.kind] || FileText;
-
-                return (
-                  <a
-                    key={art.id}
-                    href={artifactsApi.downloadUrl(art.id)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="card"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '10px 14px',
-                      textDecoration: 'none',
-                    }}
-                  >
-                    <ArtIcon size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        className="truncate"
-                        style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-primary)' }}
-                      >
-                        {art.filename}
-                      </div>
-                      <div className="font-mono text-xs text-muted" style={{ fontSize: '0.6875rem' }}>
-                        {art.kind} · {(art.file_size / 1024).toFixed(0)} KB
-                      </div>
-                    </div>
-                    <Download size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {artifacts.length>0 && <section className="evidence-gallery"><h2>Artifacts &amp; reports</h2><div>{artifacts.map(art=><ArtifactControl key={art.id} artifact={art}/>)}</div></section>}
       </div>
     </div>
   );

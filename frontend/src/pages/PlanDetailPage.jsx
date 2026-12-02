@@ -1,7 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  CheckCircle2, Play, Pencil, Save, X, AlertTriangle, ChevronDown, ChevronUp,
+  CheckCircle2, Play, Pencil, Save, X, ChevronDown, ChevronUp,
   Code2, Copy, Check
 } from 'lucide-react';
 import { plansApi, runsApi } from '../api/client.js';
@@ -72,8 +72,8 @@ function StepCard({ step, editMode, onChange }) {
             <label className="form-label">Expected Value / Input</label>
             <input
               className="input font-mono text-xs"
-              value={step.value || ''}
-              onChange={e => onChange({ ...step, value: e.target.value })}
+              value={(['assert_text','assert_url'].includes(step.action_type) ? step.assertion : step.value) || ''}
+              onChange={e => onChange({ ...step, [['assert_text','assert_url'].includes(step.action_type) ? 'assertion' : 'value']: e.target.value })}
             />
           </div>
         </div>
@@ -220,6 +220,10 @@ export default function PlanDetailPage() {
   const [approving, setApproving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generatedCode, setGeneratedCode] = useState(null);
+  const scriptPreview = useRef(null);
+  useEffect(()=>{
+    if(generatedCode) scriptPreview.current?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  },[generatedCode]);
   const [copiedCode, setCopiedCode] = useState(false);
   const [running, setRunning] = useState(false);
 
@@ -281,6 +285,7 @@ export default function PlanDetailPage() {
     try {
       const result = await plansApi.generateCode(planId);
       setGeneratedCode(result);
+      await load();
     } catch (e) {
       setError(e.message);
     } finally {
@@ -288,9 +293,10 @@ export default function PlanDetailPage() {
     }
   };
 
-  const handleCopyCode = () => {
+  const handleCopyCode = async () => {
     if (!generatedCode?.content) return;
-    navigator.clipboard.writeText(generatedCode.content);
+    try { await navigator.clipboard.writeText(generatedCode.content); }
+    catch { setError('Clipboard unavailable. Use Download to save the generated code.');return; }
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
   };
@@ -316,6 +322,7 @@ export default function PlanDetailPage() {
     );
   }
 
+  if (!plan && error) return <div className="main-area"><PageHeader title="Plan unavailable" back={()=>navigate('/plans')}/><div className="page-content"><Alert type="error">{error}</Alert></div></div>;
   const isApproved = plan?.status === 'approved';
 
   return (
@@ -325,6 +332,8 @@ export default function PlanDetailPage() {
         subtitle={
           <span className="flex items-center gap-2">
             <Badge status={plan?.status} />
+            <span className="text-muted">·</span>
+            <span className="text-xs text-muted font-mono">{plan?.total_test_cases || plan?.test_cases?.length || 0} test cases</span>
             <span className="text-muted">·</span>
             <span className="text-xs text-muted font-mono">{plan?.steps?.length || 0} steps</span>
             <span className="text-muted">·</span>
@@ -392,43 +401,6 @@ export default function PlanDetailPage() {
       <div className="page-content" style={{ maxWidth: 980 }}>
         {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
-        {/* Readiness Notification Banner */}
-        {!isApproved && (
-          <div
-            style={{
-              background: 'var(--warning-bg)',
-              border: '1px solid var(--warning-border)',
-              borderRadius: 'var(--radius)',
-              padding: '12px 14px',
-              marginBottom: 16,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle size={15} style={{ color: 'var(--warning)', flexShrink: 0 }} />
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--warning)' }}>
-                  Plan Pending Approval
-                </div>
-                <div className="text-xs text-muted">
-                  Review the test steps below. Click "Approve Plan" to unlock automated execution.
-                </div>
-              </div>
-            </div>
-            <button
-              className="btn btn-sm btn-success"
-              onClick={handleApprove}
-              disabled={approving}
-              style={{ flexShrink: 0 }}
-            >
-              {approving ? <Spinner size="sm" /> : <><CheckCircle2 size={12} /> Approve Now</>}
-            </button>
-          </div>
-        )}
-
         {/* Requirements Card */}
         {plan?.requirements && (
           <div className="card mb-4" style={{ padding: '14px 18px' }}>
@@ -438,6 +410,40 @@ export default function PlanDetailPage() {
             <p style={{ fontSize: '0.8125rem', whiteSpace: 'pre-line', color: 'var(--text-primary)' }}>
               {plan.requirements}
             </p>
+          </div>
+        )}
+
+        {/* Structured Test Cases Summary */}
+        {plan?.test_cases?.length > 0 && (
+          <div className="card mb-4" style={{ padding: '14px 18px' }}>
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-xs text-muted font-mono" style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                STRUCTURED TEST CASES ({plan.total_test_cases || plan.test_cases.length})
+              </div>
+              {plan.execution_metadata?.model_used && (
+                <span className="text-xs text-muted font-mono">
+                  {plan.execution_metadata.model_used} · {plan.execution_metadata.api_calls_made ?? 1} request
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+              {plan.test_cases.map((tc, i) => (
+                <div key={tc.id || i} style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-elevated)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ fontSize: '0.8125rem', fontWeight: 500 }}>
+                      <code style={{ color: 'var(--accent)', marginRight: 6 }}>{tc.id}</code>
+                      {tc.name}
+                    </span>
+                    <span className="text-xs font-mono text-muted">
+                      {tc.test_type} · {tc.category} · {tc.priority}
+                    </span>
+                  </div>
+                  {tc.expected_result && (
+                    <div className="text-xs text-muted mt-1">Expected: {tc.expected_result}</div>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -478,7 +484,7 @@ export default function PlanDetailPage() {
 
         {/* Generated Playwright Code Preview */}
         {generatedCode && (
-          <div style={{ marginTop: 24 }}>
+          <div ref={scriptPreview} style={{ marginTop: 24 }}>
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <Code2 size={15} style={{ color: 'var(--accent)' }} />
@@ -508,7 +514,7 @@ export default function PlanDetailPage() {
               </div>
             </div>
             <pre className="code-block" style={{ maxHeight: 380 }}>
-              {generatedCode.content}
+              {generatedCode.content.split("\n").map((line,i)=><span className="script-line" key={i} style={{animationDelay:Math.min(i,18)*24+"ms"}}>{line}{"\n"}</span>)}
             </pre>
           </div>
         )}

@@ -11,16 +11,7 @@ function msToHuman(ms) {
   return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
 }
 
-function timeAgo(dt) {
-  if (!dt) return '—';
-  const diff = Date.now() - new Date(dt).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
+import { timeAgo } from '../api/time';
 
 function RunPassBar({ run }) {
   const total = run.total_steps || 1;
@@ -78,7 +69,7 @@ export default function RecentRunsPage() {
 
     const matchesStatus =
       statusFilter === 'all' ||
-      r.status === statusFilter;
+      r.status === statusFilter || (statusFilter==='running' && r.status==='queued');
 
     return matchesSearch && matchesStatus;
   });
@@ -96,7 +87,7 @@ export default function RecentRunsPage() {
 
       <div className="page-content">
         {/* Controls Toolbar */}
-        <div className="flex items-center justify-between gap-4 mb-4" style={{ flexWrap: 'wrap' }}>
+        <div className="list-toolbar flex items-center justify-between gap-4 mb-4">
           <SearchInput
             value={search}
             onChange={e => setSearch(e.target.value)}

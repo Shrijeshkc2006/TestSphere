@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Menu } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import LandingPage from './pages/LandingPage.jsx';
@@ -21,7 +19,6 @@ import { Spinner } from './components/ui.jsx';
 /** Routes that require a logged-in user */
 function ProtectedLayout() {
   const { user, loading } = useAuth();
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   if (loading) {
     return (
@@ -43,41 +40,8 @@ function ProtectedLayout() {
 
   return (
     <div className="app-shell">
-      <Sidebar
-        isOpen={mobileSidebarOpen}
-        onClose={() => setMobileSidebarOpen(false)}
-      />
+      <Sidebar/>
       <main className="content-area">
-        {/* Mobile top bar for hamburger button */}
-        <div
-          style={{
-            display: 'none',
-            alignItems: 'center',
-            padding: '8px 16px',
-            borderBottom: '1px solid var(--border-primary)',
-            background: 'var(--bg-sidebar)',
-          }}
-          className="mobile-header-bar"
-        >
-          <button
-            className="btn-icon"
-            onClick={() => setMobileSidebarOpen(true)}
-            aria-label="Open navigation menu"
-          >
-            <Menu size={18} />
-          </button>
-          <span
-            style={{
-              fontWeight: 600,
-              fontSize: '0.875rem',
-              color: 'var(--text-primary)',
-              marginLeft: 8,
-            }}
-          >
-            TestSphere
-          </span>
-        </div>
-
         <Routes>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
@@ -93,13 +57,7 @@ function ProtectedLayout() {
         </Routes>
       </main>
 
-      <style>{`
-        @media (max-width: 840px) {
-          .mobile-header-bar {
-            display: flex !important;
-          }
-        }
-      `}</style>
+
     </div>
   );
 }

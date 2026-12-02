@@ -11,7 +11,7 @@ export function AuthProvider({ children }) {
     const token = localStorage.getItem('ts_token');
     if (!token) { setLoading(false); return; }
     authApi.me()
-      .then(setUser)
+      .then(user=>{localStorage.setItem('ts_user_id',user.id);setUser(user);})
       .catch(() => { localStorage.removeItem('ts_token'); })
       .finally(() => setLoading(false));
   }, []);
@@ -19,6 +19,7 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     const data = await authApi.login({ email, password });
     localStorage.setItem('ts_token', data.access_token);
+    localStorage.setItem('ts_user_id',data.user.id);
     setUser(data.user);
     return data.user;
   };
@@ -26,6 +27,7 @@ export function AuthProvider({ children }) {
   const register = async (email, username, password) => {
     const data = await authApi.register({ email, username, password });
     localStorage.setItem('ts_token', data.access_token);
+    localStorage.setItem('ts_user_id',data.user.id);
     setUser(data.user);
     return data.user;
   };

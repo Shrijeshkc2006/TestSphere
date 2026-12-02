@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { readPreferences, savePreferences } from '../api/preferences';
+import { apiDate } from '../api/time';
 import { useAuth } from '../AuthContext.jsx';
 import { User, Shield, Info, CheckCircle2, Sliders } from 'lucide-react';
 import { Alert, PageHeader } from '../components/ui.jsx';
@@ -24,19 +26,18 @@ export default function SettingsPage() {
   const { user } = useAuth();
   const [saved, setSaved] = useState(false);
 
-  const showSaved = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
-  };
+  const [defaults,setDefaults]=useState(readPreferences);
+  function update(field,value){setSaved(false);setDefaults(previous=>({...previous,[field]:value}));}
+  function showSaved(event){event.preventDefault();savePreferences(defaults);setSaved(true);}
 
   return (
     <div className="main-area">
       <PageHeader
         title="Settings"
-        subtitle="Platform preferences, execution configurations, and security verification"
+        subtitle="Your account and defaults for new test runs."
       />
 
-      <div className="page-content" style={{ maxWidth: 640 }}>
+      <div className="page-content"><div className="settings-grid">
         {saved && (
           <Alert type="success" style={{ marginBottom: 16 }}>
             <span className="flex items-center gap-1.5">
@@ -79,7 +80,7 @@ export default function SettingsPage() {
               <label className="form-label">Registration Timestamp</label>
               <input
                 className="input font-mono text-xs"
-                defaultValue={user?.created_at ? new Date(user.created_at).toLocaleString() : 'Active session'}
+                defaultValue={user?.created_at ? apiDate(user.created_at).toLocaleString() : 'Active session'}
                 readOnly
                 style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', cursor: 'default' }}
               />
@@ -87,16 +88,49 @@ export default function SettingsPage() {
           </div>
         </Section>
 
-        {/* Platform Security Checklist */}
+        {/* Execution Defaults */}
+        <Section icon={Sliders} title="Execution defaults on this device">
+          <form onSubmit={showSaved}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="form-group">
+              <label className="form-label">Target Browser Engine</label>
+              <select aria-label="Browser engine" className="select font-mono text-xs" value={defaults.browser} onChange={e=>update('browser',e.target.value)}>
+                <option value="chromium">Chromium (Default)</option>
+                <option value="firefox">Firefox</option>
+                <option value="webkit">WebKit (Safari)</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Viewport Dimensions</label>
+              <select aria-label="Viewport dimensions" className="select font-mono text-xs" value={defaults.viewport} onChange={e=>update('viewport',e.target.value)}>
+                <option value="1280x720">1280 × 720 (Desktop HD)</option>
+                <option value="1920x1080">1920 × 1080 (Desktop FHD)</option>
+                <option value="375x812">375 × 812 (Mobile Portrait)</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Default Step Timeout (ms)</label>
+              <input aria-label="Manual step timeout" type="number" className="input font-mono text-xs" value={defaults.timeout_ms} required min={1} onChange={e=>update("timeout_ms",e.target.valueAsNumber || "")}/>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Max Retries on Failure</label>
+              <input aria-label="Manual step retries" type="number" className="input font-mono text-xs" value={defaults.retry_count} required min={0} max={5} onChange={e=>update("retry_count",e.target.value==="" ? "" : e.target.valueAsNumber)}/>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted mt-4">Browser and viewport apply to new runs. Timeout and retries apply to new manual steps. The worker manages screenshot capture and locator recovery.</p>
+          <button className="btn btn-primary btn-sm mt-4" type="submit">Save Preferences</button>
+          </form>
+        </Section>
+
+        <details className="technical-notes"><summary>Technical details and security</summary><div>        {/* Platform Security Checklist */}
         <Section icon={Shield} title="Platform Security Posture">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {[
-              ['JWT Authentication', '24h token validity with backend secret verification'],
-              ['Container Sandbox', 'Non-root execution with memory & CPU quotas'],
-              ['SSRF Guard', 'Destination IP filtering and cloud metadata blocks'],
-              ['Upload Integrity', 'SHA-256 hash checks and ZIP traversal containment'],
-              ['Secret Redaction', 'Automated masking for credentials in logs & traces'],
-              ['Artifact Governance', 'Owner-scoped download URLs with 30-day retention'],
+              ['Authentication', 'API requests use your signed session token.'],
+              ['Project ownership', 'Plans, runs and evidence belong to their project owner.'],
+              ['Target validation', 'The API validates the URL when you create a project.'],
+              ['Artifact access', 'Downloads require your authenticated session.'],
             ].map(([label, desc]) => (
               <div
                 key={label}
@@ -122,58 +156,14 @@ export default function SettingsPage() {
           </div>
         </Section>
 
-        {/* Execution Defaults */}
-        <Section icon={Sliders} title="Execution Environment Defaults">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div className="form-group">
-              <label className="form-label">Target Browser Engine</label>
-              <select className="select font-mono text-xs" defaultValue="chromium">
-                <option value="chromium">Chromium (Default)</option>
-                <option value="firefox">Firefox</option>
-                <option value="webkit">WebKit (Safari)</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Viewport Dimensions</label>
-              <select className="select font-mono text-xs" defaultValue="1280x720">
-                <option value="1280x720">1280 × 720 (Desktop HD)</option>
-                <option value="1920x1080">1920 × 1080 (Desktop FHD)</option>
-                <option value="375x812">375 × 812 (Mobile Portrait)</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Default Step Timeout (ms)</label>
-              <input type="number" className="input font-mono text-xs" defaultValue={30000} />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Max Retries on Failure</label>
-              <input type="number" className="input font-mono text-xs" defaultValue={2} min={0} max={5} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: 16, marginTop: 14 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-              <input type="checkbox" defaultChecked /> Enable self-healing locator strategies
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-              <input type="checkbox" defaultChecked /> Capture screenshot on step failure
-            </label>
-          </div>
-
-          <button className="btn btn-primary btn-sm mt-4" onClick={showSaved}>
-            Save Preferences
-          </button>
-        </Section>
-
         {/* System Stack Info */}
         <Section icon={Info} title="TestSphere Architecture">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {[
-              ['Engine Version', '1.0.0 (Production)'],
+              ['Application', 'TestSphere'],
               ['API & Server', 'FastAPI · SQLAlchemy ORM · Uvicorn'],
-              ['Autonomous Agent', 'LangGraph · LangChain · Gemini 2.0 Flash'],
-              ['Browser Testing', 'Playwright · Chromium · WebKit · Firefox'],
-              ['Vector Locators', 'Sentence Transformers · FAISS Indexing'],
+              ['Plan generation', 'Gemini · deterministic fallback'],
+              ['Browser testing', 'Playwright'],
               ['Task Pipeline', 'Celery Workers · Redis Broker (Optional)'],
             ].map(([k, v]) => (
               <div
@@ -187,7 +177,8 @@ export default function SettingsPage() {
             ))}
           </div>
         </Section>
-      </div>
+</div></details>
+      </div></div>
     </div>
   );
 }

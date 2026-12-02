@@ -1,25 +1,40 @@
-
 # Environment secrets
 .env
 .env.*
 !.env.example
+!**/.env.example
 
 # Python
 **/venv/
 **/.venv/
 **/__pycache__/
 *.py[cod]
+**/.pytest_cache/
 
 # Node
 **/node_modules/
 **/dist/
 **/coverage/
 
-# Local databases and logs
+# Local databases, logs, and temporary files
 *.db
 *.sqlite
 *.sqlite3
 *.log
+debug.log
+*.tmp
+*.bak
+main-ref-backup
+
+# Runtime execution artifacts, reports, and user uploads
+backend/artifacts/
+backend/uploads/
+**/playwright-report/
+**/test-results/
+
+# Internal reference captures and archived experiments
+UI_Reference_Screenshots/
+RepoMind/
 
 # IDE and OS
 .vscode/

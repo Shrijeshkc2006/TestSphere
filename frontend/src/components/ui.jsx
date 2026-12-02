@@ -163,6 +163,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', maxWid
         className="input"
         style={{ paddingLeft: 30, paddingRight: value ? 28 : 10, height: 32 }}
         placeholder={placeholder}
+        aria-label={placeholder}
         value={value}
         onChange={onChange}
       />

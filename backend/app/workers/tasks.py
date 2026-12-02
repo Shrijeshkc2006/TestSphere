@@ -19,6 +19,12 @@ from celery import Task
 
 from app.workers.celery_app import celery_app
 from app.config import settings
+from app.services.playwright_connectivity import (
+    resolve_playwright_runner as _resolve_playwright_runner,
+    resolve_execution_url,
+    check_target_reachable_via_playwright,
+    get_execution_environment,
+)
 
 log = structlog.get_logger()
 
@@ -54,50 +60,6 @@ async def _broadcast(run_id: str, event: dict):
 # ---------------------------------------------------------------------------
 # Runner environment helpers
 # ---------------------------------------------------------------------------
-
-def _resolve_playwright_runner() -> tuple[str, str, str]:
-    """
-    Locates Node.js executable, @playwright/test CLI script, and node_modules directory.
-    Returns (node_exe, cli_path, node_modules_dir).
-    Raises RuntimeError with clear actionable instructions if any component is missing.
-    """
-    import os
-    import shutil
-    from pathlib import Path
-
-    node_exe = shutil.which("node")
-    if not node_exe:
-        raise RuntimeError(
-            "Node.js executable was not found in system PATH. "
-            "Please ensure Node.js (v18+) is installed and accessible."
-        )
-
-    # Search for @playwright/test in candidate node_modules roots
-    current_file = Path(__file__).resolve()
-    backend_root = current_file.parent.parent.parent  # app/workers/tasks.py -> backend
-    repo_root = backend_root.parent
-
-    candidate_roots = [
-        backend_root / "node_modules",
-        repo_root / "node_modules",
-        repo_root / "frontend" / "node_modules",
-    ]
-
-    env_node_path = os.environ.get("NODE_PATH")
-    if env_node_path:
-        for p in env_node_path.split(os.pathsep):
-            if p.strip():
-                candidate_roots.append(Path(p.strip()))
-
-    for cand in candidate_roots:
-        cli_cand = cand / "@playwright" / "test" / "cli.js"
-        if cli_cand.exists() and cli_cand.is_file():
-            return (node_exe, str(cli_cand), str(cand))
-
-    raise RuntimeError(
-        "Playwright test runner dependency '@playwright/test' was not found. "
-        "Please run 'npm install' in the backend directory."
-    )
 
 
 def _check_playwright_browsers(browser_name: str = "chromium") -> bool:
@@ -139,8 +101,6 @@ async def _execute_run(run_id: str, task_id: str):
     from app.database import AsyncSessionLocal
     from app.models import TestRun, TestPlan, TestStep, StepResult, Artifact, RunStatus, StepStatus, FailureKind, HealAttempt, HealStatus, ArtifactKind
     from app.services.test_generator import generate_playwright_test
-    from app.services.self_heal_service import propose_healing
-    from app.services.ai_service import explain_failure, suggest_alternative_selectors
     from app.services.report_service import save_reports
     from app.schemas import TestRunOut
     import os, tempfile, subprocess, shutil
@@ -196,9 +156,49 @@ async def _execute_run(run_id: str, task_id: str):
         run.total_steps = len(steps)
         await db.commit()
 
-        target_url = run.project.target_url or "http://localhost:3000"
+        raw_target_url = run.project.target_url or ""
+        target_url = resolve_execution_url(raw_target_url) if raw_target_url else ""
+        exec_env = get_execution_environment()
+        log.info(
+            "tasks.target_url_resolved",
+            run_id=run_id,
+            execution_env=exec_env,
+            original_url=raw_target_url,
+            resolved_url=target_url,
+        )
+
+        # Pre-execution Playwright connectivity verification in the worker environment
+        if target_url:
+            probe = await asyncio.to_thread(
+                check_target_reachable_via_playwright,
+                raw_target_url,
+                browser_to_run,
+            )
+            if not probe.reachable:
+                log.error(
+                    "tasks.target_unreachable",
+                    run_id=run_id,
+                    execution_env=probe.execution_env,
+                    resolved_url=probe.resolved_url,
+                    error=probe.error,
+                )
+                run.status = RunStatus.ERROR
+                run.error_message = probe.error or f"Target URL '{target_url}' is unreachable"
+                run.finished_at = datetime.now(timezone.utc)
+                await db.commit()
+                await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": run.error_message})
+                return
 
         # ── Generate Playwright test code ──────────────────────────────────
+        def _resolve_step_nav_value(step_val: Optional[str]) -> Optional[str]:
+            if not step_val or (
+                target_url and step_val == "http://localhost:3000" and raw_target_url != "http://localhost:3000"
+            ):
+                return target_url or step_val
+            if step_val.startswith("http://") or step_val.startswith("https://"):
+                return resolve_execution_url(step_val)
+            return step_val
+
         step_dicts = [
             {
                 "order": s.order,
@@ -207,11 +207,8 @@ async def _execute_run(run_id: str, task_id: str):
                 "action_type": s.action_type,
                 "selector": s.selector,
                 "value": (
-                    run.project.target_url
-                    if s.action_type == "navigate" and (
-                        not s.value
-                        or (run.project.target_url and s.value == "http://localhost:3000" and run.project.target_url != "http://localhost:3000")
-                    )
+                    _resolve_step_nav_value(s.value)
+                    if s.action_type == "navigate"
                     else s.value
                 ),
                 "assertion": s.assertion,
@@ -265,6 +262,7 @@ async def _execute_run(run_id: str, task_id: str):
 
             # Playwright config
             pw_config = os.path.join(tmp_dir, "playwright.config.js")
+            base_url_line = f"    baseURL: {json.dumps(target_url)}," if target_url else ""
             with open(pw_config, "w", encoding="utf-8") as f:
                 f.write(f"""
 const {{ defineConfig }} = require('@playwright/test');
@@ -272,7 +270,7 @@ module.exports = defineConfig({{
   testDir: '.',
   timeout: {settings.TEST_TIMEOUT_SECONDS * 1000},
   use: {{
-    baseURL: '{target_url}',
+{base_url_line}
     screenshot: 'on',
     video: 'off',
     viewport: {{ width: {run.viewport_width}, height: {run.viewport_height} }},

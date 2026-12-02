@@ -3,7 +3,11 @@
  * All requests go through here — auth token is injected automatically.
  */
 
-const BASE_URL = import.meta.env.VITE_API_URL || '';
+import { runDefaults } from './preferences';
+
+const configuredApi = import.meta.env.VITE_API_URL || '';
+// Local development uses Vite's /api and /ws proxies on the page's own origin.
+const BASE_URL = import.meta.env.DEV && configuredApi === 'http://localhost:8000' ? '' : configuredApi;
 
 class ApiError extends Error {
   constructor(message, status, data) {
@@ -33,6 +37,7 @@ async function request(path, options = {}) {
       : undefined,
   });
 
+  if (response.status === 204) return null;
   let data;
   const ct = response.headers.get('Content-Type') || '';
   if (ct.includes('application/json')) {
@@ -43,11 +48,13 @@ async function request(path, options = {}) {
 
   if (!response.ok) {
     const msg = data?.detail || data?.message || `HTTP ${response.status}`;
-    throw new ApiError(
-      typeof msg === 'string' ? msg : JSON.stringify(msg),
-      response.status,
-      data,
-    );
+    const retryAfter = response.headers.get('Retry-After');
+    const errText = typeof msg === 'string' ? msg : JSON.stringify(msg);
+    const fullMsg =
+      response.status === 429 && retryAfter && !errText.includes(retryAfter)
+        ? `${errText} (Retry after ~${retryAfter}s)`
+        : errText;
+    throw new ApiError(fullMsg, response.status, data);
   }
 
   return data;
@@ -123,7 +130,7 @@ export const plansApi = {
 export const runsApi = {
   listForProject: (projectId, limit = 20, offset = 0) =>
     get(`/api/test-runs/project/${projectId}?limit=${limit}&offset=${offset}`),
-  create:  (data) => post('/api/test-runs', data),
+  create:  (data) => post('/api/test-runs', { ...runDefaults(), ...data }),
   get:     (id)   => get(`/api/test-runs/${id}`),
   cancel:  (id)   => post(`/api/test-runs/${id}/cancel`),
 };
@@ -133,6 +140,11 @@ export const artifactsApi = {
   listForRun:  (runId) => get(`/api/artifacts/run/${runId}`),
   get:         (id)    => get(`/api/artifacts/${id}`),
   downloadUrl: (id)    => `${BASE_URL}/api/artifacts/${id}/download`,
+  async download(id) {
+    const response = await fetch(this.downloadUrl(id), {headers:{Authorization:'Bearer '+localStorage.getItem('ts_token')}});
+    if (!response.ok) throw new Error((await response.json().catch(()=>({}))).detail || 'Download failed');
+    return response.blob();
+  },
 };
 
 // ── WebSocket ────────────────────────────────────────────────────────────────

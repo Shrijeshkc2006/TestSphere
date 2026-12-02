@@ -186,3 +186,38 @@ test('concurrent {name}', async ({{ page }}) => {{
     assert code1 == 0 and has1 is True
     assert code2 == 0 and has2 is True
 
+
+def test_resolve_execution_url_windows_and_docker(monkeypatch):
+    """Verify environment-aware URL resolution for Windows host vs Docker container."""
+    from app.services.playwright_connectivity import resolve_execution_url
+
+    # Inside Docker: localhost / 127.0.0.1 -> host.docker.internal
+    assert resolve_execution_url("http://localhost:5175", in_docker=True) == "http://host.docker.internal:5175"
+    assert resolve_execution_url("http://127.0.0.1:3001/login", in_docker=True) == "http://host.docker.internal:3001/login"
+    assert resolve_execution_url("https://example.com", in_docker=True) == "https://example.com"
+
+    # On Windows host: localhost stays localhost
+    assert resolve_execution_url("http://localhost:5175", in_docker=False) == "http://localhost:5175"
+
+    # On Windows host when host.docker.internal doesn't resolve -> falls back to localhost
+    import app.services.playwright_connectivity as pc
+    monkeypatch.setattr(pc, "_can_resolve_host", lambda h: False)
+    assert resolve_execution_url("http://host.docker.internal:5175/app", in_docker=False) == "http://localhost:5175/app"
+
+
+def test_check_target_reachable_via_playwright_unreachable():
+    """Verify Playwright connectivity check detects an unreachable local port."""
+    from app.services.playwright_connectivity import check_target_reachable_via_playwright
+
+    # Pick an unused ephemeral port
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        unused_port = s.getsockname()[1]
+
+    res = check_target_reachable_via_playwright(f"http://localhost:{unused_port}", timeout_ms=5000)
+    assert res.reachable is False
+    assert res.error is not None
+    assert "unreachable" in res.error.lower() or "err_" in res.error.lower()
+
+

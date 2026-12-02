@@ -1,4 +1,5 @@
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
@@ -6,10 +7,15 @@ from app.main import app
 from app.database import get_db, Base
 from app.auth import get_password_hash, create_access_token
 from app.models import User, Project, TestPlan, TestStep, TestRun, StepResult, Artifact, RunStatus, StepStatus, ArtifactKind
-from app.services.ai_service import _demo_plan, generate_test_plan
+from app.services.ai_service import (
+    _demo_plan,
+    generate_test_plan,
+    AIConfigurationError,
+    AIResponseFormatError,
+)
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def test_db():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -25,7 +31,7 @@ async def test_db():
     await engine.dispose()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def client(test_db):
     async def override_get_db():
         yield test_db
@@ -37,7 +43,7 @@ async def client(test_db):
     app.dependency_overrides.clear()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def auth_user(test_db):
     user = User(
         email="test_qa@example.com",
@@ -52,28 +58,101 @@ async def auth_user(test_db):
 
 
 @pytest.mark.asyncio
-async def test_demo_plan_smoke_test_generation():
-    """Verify demo-mode smoke test produces the 3 required steps against target_url."""
+async def test_demo_plan_smoke_test_generation(monkeypatch):
+    """Verify explicit DEMO_MODE=True returns a clearly labeled fallback smoke test plan."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "")
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+
     plan = await generate_test_plan(
         requirements="Run smoke test",
         target_url="https://example.com",
     )
+    assert plan.is_fallback is True
+    assert "[DEMO FALLBACK]" in plan.name
     assert len(plan.steps) == 3
 
     # Step 1: Navigate to actual target_url
     assert plan.steps[0].action_type == "navigate"
     assert plan.steps[0].value == "https://example.com"
 
-    # Step 2: Assert body visible (not generic heading assertion)
+    # Step 2: Assert body visible
     assert plan.steps[1].action_type == "assert_visible"
     assert plan.steps[1].selector == "body"
 
     # Step 3: Screenshot
     assert plan.steps[2].action_type == "screenshot"
 
-    # Assumptions and warnings exist
-    assert any("demo" in a.lower() for a in plan.assumptions)
+    # Assumptions and warnings clearly mark this as fallback
+    assert any("fallback" in a.lower() for a in plan.assumptions)
     assert any("GOOGLE_API_KEY" in w for w in plan.warnings)
+
+
+@pytest.mark.asyncio
+async def test_missing_api_key_raises_when_demo_mode_disabled(client, test_db, auth_user, monkeypatch):
+    """Verify missing GOOGLE_API_KEY with DEMO_MODE=False fails loudly instead of returning fallback."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+
+    with pytest.raises(AIConfigurationError, match="GOOGLE_API_KEY"):
+        await generate_test_plan(requirements="Test user registration flow", target_url="https://example.com")
+
+    user, token = auth_user
+    headers = {"Authorization": f"Bearer {token}"}
+    project = Project(
+        owner_id=user.id,
+        name="No Key Project",
+        project_type="url",
+        target_url="https://example.com",
+    )
+    test_db.add(project)
+    await test_db.commit()
+
+    resp = await client.post(
+        "/api/test-plans/generate",
+        json={"project_id": project.id, "requirements": "Test user registration and login flow"},
+        headers=headers,
+    )
+    assert resp.status_code == 503
+    assert "GOOGLE_API_KEY" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_malformed_ai_response_raises_format_error(client, test_db, auth_user, monkeypatch):
+    """Verify malformed Gemini responses return HTTP 502 with distinct format error."""
+    from app.config import settings
+    from app.services import ai_service
+
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+
+    async def fake_invoke(prompt, system_prompt):
+        return "Not valid JSON at all!", "gemini-3.5-flash"
+
+    monkeypatch.setattr(ai_service, "_invoke_gemini", fake_invoke)
+
+    with pytest.raises(AIResponseFormatError):
+        await generate_test_plan(requirements="Test checkout flow", target_url="https://example.com")
+
+    user, token = auth_user
+    headers = {"Authorization": f"Bearer {token}"}
+    project = Project(
+        owner_id=user.id,
+        name="Format Error Project",
+        project_type="url",
+        target_url="https://example.com",
+    )
+    test_db.add(project)
+    await test_db.commit()
+
+    resp = await client.post(
+        "/api/test-plans/generate",
+        json={"project_id": project.id, "requirements": "Test checkout with shipping and payment"},
+        headers=headers,
+    )
+    assert resp.status_code == 502
+    assert "malformed" in resp.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

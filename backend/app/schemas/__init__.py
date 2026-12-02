@@ -185,6 +185,9 @@ class TestPlanOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     steps: List[TestStepOut] = []
+    total_test_cases: int = 0
+    test_cases: List[Dict[str, Any]] = []
+    execution_metadata: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 

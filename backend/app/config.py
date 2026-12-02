@@ -1,12 +1,17 @@
 """Application configuration via pydantic-settings."""
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+_BACKEND_ENV = _BACKEND_DIR / ".env"
+_ROOT_ENV = _BACKEND_DIR.parent / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=[str(_ROOT_ENV), str(_BACKEND_ENV)],
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -15,7 +20,7 @@ class Settings(BaseSettings):
     # Application
     APP_ENV: str = "development"
     SECRET_KEY: str = "dev-secret-key-change-in-production"
-    ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:5174,http://localhost:3000"
 
     # Database — defaults to SQLite for zero-dependency local dev
     DATABASE_URL: str = "sqlite+aiosqlite:///./testsphere.db"
@@ -26,9 +31,9 @@ class Settings(BaseSettings):
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
 
-    # AI
+    # AI (loaded from .env / environment variables)
     GOOGLE_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.0-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash"
 
     # File upload
     UPLOAD_DIR: str = "./uploads"

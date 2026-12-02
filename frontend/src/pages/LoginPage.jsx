@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { TestTube2, ArrowRight } from 'lucide-react';
+import { Orbit, ArrowRight } from 'lucide-react';
+import AuthArtwork from '../components/AuthArtwork';
 import { useAuth } from '../AuthContext.jsx';
 import { Alert, Spinner } from '../components/ui.jsx';
 
@@ -27,11 +28,12 @@ export default function LoginPage() {
 
   return (
     <div className="auth-page">
+      <AuthArtwork/>
       <div className="auth-card">
         {/* Brand Logo */}
         <div className="auth-logo">
           <div className="auth-logo-mark">
-            <TestTube2 size={16} />
+            <Orbit size={16} />
           </div>
           <span className="auth-logo-text">Test<span>Sphere</span></span>
         </div>

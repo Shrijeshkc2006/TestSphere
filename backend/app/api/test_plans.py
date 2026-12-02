@@ -1,9 +1,16 @@
 """Test plans router."""
+import json
+from pathlib import Path
+from typing import Dict, Any, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+import structlog
+
+from app.config import settings
 from app.database import get_db
 from app.models import User, Project, TestPlan, TestStep, GeneratedTest, TestPlanStatus
 from app.schemas import (
@@ -11,10 +18,88 @@ from app.schemas import (
     TestStepCreate, TestStepOut, GeneratedTestOut,
 )
 from app.auth import get_current_user
-from app.services.ai_service import generate_test_plan
+from app.services.ai_service import (
+    generate_test_plan,
+    AIConfigurationError,
+    AIConnectivityError,
+    AIQuotaExceededError,
+    AIResponseFormatError,
+)
 from app.services.test_generator import generate_playwright_test
 
+log = structlog.get_logger()
 router = APIRouter()
+
+
+def _plan_metadata_path(plan_id: str) -> Path:
+    meta_dir = Path(settings.ARTIFACT_DIR).resolve() / "plans"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    return meta_dir / f"{plan_id}.json"
+
+
+def _save_plan_metadata(
+    plan_id: str,
+    total_test_cases: int,
+    test_cases: list[dict],
+    execution_metadata: Optional[Dict[str, Any]],
+) -> None:
+    try:
+        payload = {
+            "total_test_cases": total_test_cases,
+            "test_cases": test_cases,
+            "execution_metadata": execution_metadata or {},
+        }
+        _plan_metadata_path(plan_id).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception as exc:
+        log.warning("test_plans.metadata_save_failed", plan_id=plan_id, error=str(exc))
+
+
+def _load_plan_metadata(plan_id: str) -> Dict[str, Any]:
+    path = _plan_metadata_path(plan_id)
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            log.warning("test_plans.metadata_read_failed", plan_id=plan_id, error=str(exc))
+    return {}
+
+
+def _delete_plan_metadata(plan_id: str) -> None:
+    path = _plan_metadata_path(plan_id)
+    if path.exists():
+        try:
+            path.unlink()
+        except Exception:
+            pass
+
+
+def _serialize_plan(plan: TestPlan) -> TestPlanOut:
+    out = TestPlanOut.model_validate(plan)
+    meta = _load_plan_metadata(plan.id)
+    if meta:
+        out.total_test_cases = meta.get("total_test_cases", len(out.steps))
+        out.test_cases = meta.get("test_cases", [])
+        out.execution_metadata = meta.get("execution_metadata")
+    else:
+        out.total_test_cases = len(out.steps)
+        out.test_cases = [
+            {
+                "id": f"TC-{idx:03d}",
+                "name": step.title,
+                "description": step.description or step.title,
+                "category": "End-to-End",
+                "priority": "medium",
+                "test_type": "UI",
+                "preconditions": [],
+                "steps": [f"1. {step.action_type}: {step.title}"],
+                "expected_result": step.assertion or f"Step '{step.title}' completes",
+                "selectors": [step.selector] if step.selector else [],
+                "execution_metadata": {"step_order": step.order},
+            }
+            for idx, step in enumerate(out.steps, start=1)
+        ]
+        out.execution_metadata = {"total_steps": len(out.steps)}
+    return out
 
 
 async def _get_plan_or_404(plan_id: str, user: User, db: AsyncSession) -> TestPlan:
@@ -42,7 +127,7 @@ async def list_plans(
         .options(selectinload(TestPlan.steps))
         .where(TestPlan.project_id == project_id, Project.owner_id == current_user.id)
     )
-    return [TestPlanOut.model_validate(p) for p in result.scalars().all()]
+    return [_serialize_plan(p) for p in result.scalars().all()]
 
 
 @router.post("", response_model=TestPlanOut, status_code=201)
@@ -51,7 +136,6 @@ async def create_plan(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Verify project ownership
     proj = await db.execute(
         select(Project).where(Project.id == data.project_id, Project.owner_id == current_user.id)
     )
@@ -77,7 +161,7 @@ async def create_plan(
     result = await db.execute(
         select(TestPlan).options(selectinload(TestPlan.steps)).where(TestPlan.id == plan.id)
     )
-    return TestPlanOut.model_validate(result.scalar_one())
+    return _serialize_plan(result.scalar_one())
 
 
 @router.post("/generate", response_model=TestPlanOut, status_code=201)
@@ -86,7 +170,7 @@ async def generate_plan(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Generate a test plan from natural-language requirements using AI."""
+    """Generate a complete test plan from requirements using exactly ONE Gemini API request."""
     proj_result = await db.execute(
         select(Project).where(Project.id == data.project_id, Project.owner_id == current_user.id)
     )
@@ -99,9 +183,24 @@ async def generate_plan(
             requirements=data.requirements,
             target_url=project.target_url,
             framework=project.framework,
+            context=project.description,
             plan_name=data.name,
         )
+    except AIQuotaExceededError as exc:
+        log.warning("test_plans.ai_quota_exceeded", project_id=data.project_id, retry_after=exc.retry_after_seconds)
+        headers = {"Retry-After": str(exc.retry_after_seconds)} if exc.retry_after_seconds else None
+        raise HTTPException(status_code=429, detail=str(exc), headers=headers)
+    except AIConfigurationError as exc:
+        log.error("test_plans.ai_not_configured", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc))
+    except AIResponseFormatError as exc:
+        log.error("test_plans.ai_malformed_response", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=502, detail=f"AI returned a malformed test plan: {exc}")
+    except AIConnectivityError as exc:
+        log.error("test_plans.ai_connectivity_failed", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=502, detail=f"AI service unavailable: {exc}")
     except Exception as exc:
+        log.error("test_plans.ai_unexpected_error", project_id=data.project_id, error_type=type(exc).__name__, error=str(exc))
         raise HTTPException(status_code=502, detail=f"AI generation failed: {exc}")
 
     plan = TestPlan(
@@ -133,10 +232,17 @@ async def generate_plan(
 
     await db.flush()
 
+    _save_plan_metadata(
+        plan_id=plan.id,
+        total_test_cases=ai_plan.total_test_cases,
+        test_cases=[tc.model_dump() for tc in ai_plan.test_cases],
+        execution_metadata=ai_plan.execution_metadata,
+    )
+
     result = await db.execute(
         select(TestPlan).options(selectinload(TestPlan.steps)).where(TestPlan.id == plan.id)
     )
-    return TestPlanOut.model_validate(result.scalar_one())
+    return _serialize_plan(result.scalar_one())
 
 
 @router.get("/{plan_id}", response_model=TestPlanOut)
@@ -145,7 +251,7 @@ async def get_plan(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return TestPlanOut.model_validate(await _get_plan_or_404(plan_id, current_user, db))
+    return _serialize_plan(await _get_plan_or_404(plan_id, current_user, db))
 
 
 @router.patch("/{plan_id}/approve", response_model=TestPlanOut)
@@ -157,7 +263,7 @@ async def approve_plan(
     plan = await _get_plan_or_404(plan_id, current_user, db)
     plan.status = TestPlanStatus.APPROVED
     await db.flush()
-    return TestPlanOut.model_validate(plan)
+    return _serialize_plan(plan)
 
 
 @router.patch("/{plan_id}/steps/{step_id}", response_model=TestStepOut)
@@ -184,7 +290,7 @@ async def generate_code(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Generate Playwright test code from the approved test plan."""
+    """Generate Playwright test code locally from the approved test plan (zero AI calls)."""
     plan = await _get_plan_or_404(plan_id, current_user, db)
 
     step_dicts = [
@@ -222,3 +328,4 @@ async def delete_plan(
 ):
     plan = await _get_plan_or_404(plan_id, current_user, db)
     await db.delete(plan)
+    _delete_plan_metadata(plan_id)
