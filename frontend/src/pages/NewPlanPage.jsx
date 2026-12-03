@@ -1,12 +1,12 @@
 import PlanFilm from '../components/PlanFilm';
 import BrowserSimulation from '../components/BrowserSimulation';
-import { useState, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useRef, useEffect } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Sparkles, FileText, CheckCircle2,
-  Plus, Trash2, ArrowRight
+  Plus, Trash2, ArrowRight, ShieldCheck
 } from 'lucide-react';
-import { plansApi } from '../api/client.js';
+import { plansApi, projectAnalysisApi } from '../api/client.js';
 import { readPreferences } from '../api/preferences';
 import { Alert, Spinner, PageHeader } from '../components/ui.jsx';
 
@@ -103,7 +103,16 @@ export default function NewPlanPage() {
   const [error, setError] = useState('');
   const [generatedPlan, setGeneratedPlan] = useState(null);
   const [steps, setSteps] = useState([]);
+  const [projectAnalysis, setProjectAnalysis] = useState(null);
   const generatingRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    projectAnalysisApi.getLatest(projectId)
+      .then((res) => { if (alive) setProjectAnalysis(res); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [projectId]);
 
   const handleGenerate = async () => {
     if (generatingRef.current || loading) return;
@@ -444,6 +453,27 @@ export default function NewPlanPage() {
           )}
         </div></div>
         {mode==='ai' ? <div className="studio-monitor">
+          {projectAnalysis && (
+            <div
+              className="card"
+              data-testid="intelligence-linked-banner"
+              style={{ padding: '12px 14px', marginBottom: 12, background: 'var(--bg-elevated)' }}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-xs flex items-center gap-1.5" style={{ color: 'var(--success)', fontWeight: 600 }}>
+                  <ShieldCheck size={14} /> Project Intelligence Active
+                </span>
+                <Link to={`/projects/${projectId}/analysis`} className="text-xs font-mono" style={{ color: 'var(--accent)' }}>
+                  View Dashboard
+                </Link>
+              </div>
+              <div className="text-xs text-muted">
+                {projectAnalysis.analysis_data?.overview?.counts?.live_pages ?? 0} live routes ·{' '}
+                {projectAnalysis.analysis_data?.overview?.counts?.unique_selectors ?? 0} unique selectors ·{' '}
+                {projectAnalysis.analysis_data?.overview?.counts?.api_endpoints ?? 0} APIs indexed. Relevant context is selected per requirement in 1 AI call.
+              </div>
+            </div>
+          )}
           <PlanFilm key={generatedPlan?.id || 'example'} plan={generatedPlan} steps={steps}/>
           {loading && <p role="status" className="generation-status"><Spinner size="sm"/> Requesting your plan…</p>}
           {!generatedPlan && <details className="console-demo">

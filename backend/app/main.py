@@ -7,7 +7,7 @@ import structlog
 
 from app.config import settings
 from app.database import engine, Base
-from app.api import projects, test_plans, test_runs, uploads, artifacts, ws, auth
+from app.api import projects, test_plans, test_runs, uploads, artifacts, ws, auth, project_analysis
 
 log = structlog.get_logger()
 
@@ -48,6 +48,7 @@ def create_app() -> FastAPI:
     # Routers
     app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
     app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
+    app.include_router(project_analysis.router, prefix="/api/projects", tags=["project-analysis"])
     app.include_router(test_plans.router, prefix="/api/test-plans", tags=["test-plans"])
     app.include_router(test_runs.router, prefix="/api/test-runs", tags=["test-runs"])
     app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])

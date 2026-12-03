@@ -1,39 +1,13 @@
 import { useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Globe, Monitor, Upload, CheckCircle2, ArrowRight, ArrowLeft,
-  FileArchive, Check
+  Upload, CheckCircle2, FileArchive, Monitor, AlertTriangle,
+  ArrowRight, ArrowLeft, RefreshCw, ShieldCheck,
 } from 'lucide-react';
-import { projectsApi, uploadsApi } from '../api/client.js';
-import { Alert, Spinner, ProgressBar, PageHeader } from '../components/ui.jsx';
+import { uploadsApi, projectAnalysisApi } from '../api/client.js';
+import { Alert, Spinner, ProgressBar, PageHeader, Badge } from '../components/ui.jsx';
 
-const STEPS = ['Select Type', 'Configure', 'Confirm'];
-
-const typeCards = [
-  {
-    id: 'url',
-    icon: Globe,
-    label: 'Deployed URL',
-    description: 'Test a publicly accessible website, web application, or staging environment.',
-    example: 'https://staging.example.com',
-  },
-  {
-    id: 'local_url',
-    icon: Monitor,
-    label: 'Local Dev Server',
-    description: 'Test a server running on your machine or inside a Docker container.',
-    example: 'http://localhost:3000',
-  },
-  {
-    id: 'zip_upload',
-    icon: Upload,
-    label: 'ZIP Archive Upload',
-    description: 'Upload full project source code. TestSphere detects framework, installs dependencies, and tests.',
-    example: 'my-project-source.zip',
-  },
-];
-
-function DropZone({ onFile, file, progress, uploading, uploadResult, uploadError }) {
+function DropZone({ onFile, onClear, file, progress, uploading, uploadResult, uploadError }) {
   const inputRef = useRef();
   const [dragging, setDragging] = useState(false);
 
@@ -44,45 +18,66 @@ function DropZone({ onFile, file, progress, uploading, uploadResult, uploadError
     if (f) onFile(f);
   }, [onFile]);
 
+  const isValid = uploadResult && uploadResult.validation_status === 'valid';
+
   return (
     <div>
       <div
         onDragOver={e => { e.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        onClick={() => !file && !uploading && inputRef.current?.click()}
+        onClick={() => !uploading && inputRef.current?.click()}
         className={`drop-zone ${dragging ? 'dragging' : ''}`}
         style={{
           borderStyle: file ? 'solid' : 'dashed',
-          borderColor: file ? 'var(--success-border)' : undefined,
-          background: file ? 'var(--success-bg)' : undefined,
+          borderColor: uploadError
+            ? 'var(--failure-border)'
+            : isValid
+              ? 'var(--success-border)'
+              : undefined,
+          background: uploadError
+            ? 'var(--failure-bg)'
+            : isValid
+              ? 'var(--success-bg)'
+              : undefined,
+          cursor: uploading ? 'wait' : 'pointer',
         }}
       >
         <input
           ref={inputRef}
           type="file"
           accept=".zip"
+          data-testid="zip-file-input"
           style={{ display: 'none' }}
-          onChange={e => onFile(e.target.files[0])}
+          onChange={e => {
+            if (e.target.files?.[0]) onFile(e.target.files[0]);
+            e.target.value = '';
+          }}
         />
         {file ? (
           <div>
-            <FileArchive size={32} style={{ color: 'var(--success)', margin: '0 auto 8px' }} />
+            <FileArchive
+              size={30}
+              style={{
+                color: uploadError ? 'var(--failure)' : isValid ? 'var(--success)' : 'var(--accent)',
+                margin: '0 auto 8px',
+              }}
+            />
             <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.875rem' }}>
               {file.name}
             </div>
             <div className="text-xs text-muted mt-1 font-mono">
-              {(file.size / 1024 / 1024).toFixed(2)} MB · Ready
+              {(file.size / 1024 / 1024).toFixed(2)} MB · Click to replace ZIP
             </div>
           </div>
         ) : (
           <div>
-            <Upload size={32} className="drop-zone-icon" />
+            <Upload size={30} className="drop-zone-icon" />
             <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-              Choose a ZIP archive or drag and drop
+              Choose source code ZIP archive or drag and drop
             </h3>
             <p className="text-xs text-muted mt-1">
-              Maximum 100 MB (.zip only). Code will be analyzed in an isolated container.
+              Supports frontend, backend, and full-stack repositories (.zip up to 100 MB). Analyzed locally without executing uploaded code.
             </p>
           </div>
         )}
@@ -92,7 +87,7 @@ function DropZone({ onFile, file, progress, uploading, uploadResult, uploadError
         <div style={{ marginTop: 12 }}>
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs text-secondary flex items-center gap-1.5">
-              <Spinner size="sm" /> Uploading and detecting stack…
+              <Spinner size="sm" /> Uploading and validating ZIP archive…
             </span>
             <span className="text-xs font-mono text-muted">{progress}%</span>
           </div>
@@ -102,258 +97,211 @@ function DropZone({ onFile, file, progress, uploading, uploadResult, uploadError
 
       {uploadError && (
         <Alert type="error" style={{ marginTop: 12 }}>
-          {uploadError}
+          <div style={{ fontWeight: 600 }}>Source ZIP Validation Failed</div>
+          <div className="text-xs mt-1">{uploadError}</div>
+          {file && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mt-2"
+              onClick={(e) => { e.stopPropagation(); onClear(); }}
+            >
+              Clear Archive
+            </button>
+          )}
         </Alert>
       )}
 
-      {uploadResult && (
+      {isValid && (
         <div
           style={{
             marginTop: 12,
-            padding: '12px 14px',
+            padding: '11px 14px',
             background: 'var(--success-bg)',
             border: '1px solid var(--success-border)',
             borderRadius: 'var(--radius)',
             display: 'flex',
             alignItems: 'flex-start',
+            justifyContent: 'space-between',
             gap: 10,
           }}
         >
-          <CheckCircle2 size={16} style={{ color: 'var(--success)', flexShrink: 0, marginTop: 1 }} />
-          <div>
-            <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--success)' }}>
-              Source Verified &amp; Detected
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 size={16} style={{ color: 'var(--success)', flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--success)' }}>
+                Source Archive Verified
+              </div>
+              <div className="text-xs text-secondary mt-1">
+                Detected Stack:{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {uploadResult.framework || 'Source Repository'}
+                </strong>
+                {uploadResult.package_manager && (
+                  <>
+                    {' · '}Package Manager:{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>{uploadResult.package_manager}</strong>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="text-xs text-secondary mt-1">
-              Framework: <strong style={{ color: 'var(--text-primary)' }}>{uploadResult.framework || 'Node.js'}</strong>
-              {uploadResult.package_manager && (
-                <> · Package Manager: <strong style={{ color: 'var(--text-primary)' }}>{uploadResult.package_manager}</strong></>
-              )}
-            </div>
-            {uploadResult.validation_errors?.length > 0 && (
-              <ul style={{ marginTop: 6, paddingLeft: 16 }}>
-                {uploadResult.validation_errors.map((e, i) => (
-                  <li key={i} className="text-xs" style={{ color: 'var(--warning)' }}>{e}</li>
-                ))}
-              </ul>
-            )}
           </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={(e) => { e.stopPropagation(); onClear(); }}
+          >
+            Replace
+          </button>
         </div>
       )}
     </div>
   );
 }
 
+const MATCH_STATUS_LABEL = {
+  strong_match: 'Strong Match',
+  partial_match: 'Partial Match',
+  weak_match: 'Weak Match',
+  mismatch: 'Mismatch Detected',
+  unable_to_determine: 'Unable to Determine',
+};
+
+const MATCH_BADGE_MAP = {
+  strong_match: 'passed',
+  partial_match: 'pending',
+  weak_match: 'failed',
+  mismatch: 'failed',
+  unable_to_determine: 'failed',
+};
+
 export default function NewProjectPage() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(0);
-  const [type, setType] = useState(null);
   const [form, setForm] = useState({
     name: '',
     description: '',
     target_url: '',
-    build_command: '',
-    start_command: '',
-    health_check_url: '',
-    app_port: '',
   });
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadResult, setUploadResult] = useState(null);
   const [uploadError, setUploadError] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
 
-  const typeInfo = typeCards.find(c => c.id === type);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisPhase, setAnalysisPhase] = useState('');
+  const [error, setError] = useState('');
+  const [matchConfirmation, setMatchConfirmation] = useState(null);
+
+  const handleClearFile = () => {
+    setFile(null);
+    setUploadResult(null);
+    setUploadError('');
+    setUploadProgress(0);
+    setMatchConfirmation(null);
+  };
 
   const handleFile = async (f) => {
     if (!f) return;
-    if (!f.name.endsWith('.zip')) {
-      setUploadError('Only .zip archives are supported.');
-      return;
-    }
-    if (f.size > 100 * 1024 * 1024) {
-      setUploadError('File exceeds the 100 MB size limit.');
+    if (!f.name.toLowerCase().endsWith('.zip')) {
+      setFile(f);
+      setUploadResult(null);
+      setUploadError('Only .zip source archives are accepted.');
       return;
     }
     setFile(f);
-    setUploadError('');
     setUploading(true);
+    setUploadError('');
+    setUploadResult(null);
     setUploadProgress(0);
+    setMatchConfirmation(null);
+
     try {
-      const result = await uploadsApi.upload(f, pct => setUploadProgress(pct));
-      setUploadResult(result);
-      if (result.framework) {
-        setForm(prev => ({
-          ...prev,
-          name: prev.name || f.name.replace('.zip', ''),
-          build_command: result.detected_scripts?.build || '',
-          start_command: result.detected_scripts?.start || '',
-        }));
+      const res = await uploadsApi.upload(f, setUploadProgress);
+      if (res.validation_status !== 'valid') {
+        const msg = (res.validation_errors || ['Uploaded archive failed validation.']).join(' ');
+        setUploadError(msg);
+        setUploadResult(null);
+      } else {
+        setUploadResult(res);
+        if (!form.name.trim()) {
+          const baseName = f.name.replace(/\.zip$/i, '').replace(/[-_]+/g, ' ').trim();
+          if (baseName) {
+            setForm(prev => ({ ...prev, name: baseName }));
+          }
+        }
       }
     } catch (e) {
-      setUploadError(e.message);
-      setFile(null);
+      setUploadError(e.message || 'Archive upload failed.');
     } finally {
       setUploading(false);
     }
   };
 
-  const canNextStep1 = type !== null;
-  const canNextStep2 = () => {
-    if (!form.name.trim()) return false;
-    if (type === 'url' || type === 'local_url') return !!form.target_url.trim();
-    if (type === 'zip_upload') return !!uploadResult;
-    return false;
-  };
+  const canSubmit = Boolean(
+    form.name.trim()
+    && uploadResult?.id
+    && uploadResult?.validation_status === 'valid'
+    && form.target_url.trim()
+    && !uploading
+    && !analyzing
+  );
 
-  const handleCreate = async () => {
-    setSaving(true);
+  const runAnalyzeAndCreate = async (forceCreate = false) => {
+    setAnalyzing(true);
     setError('');
+    setAnalysisPhase('Validating ZIP & probing running application via local Playwright engine…');
     try {
-      const payload = {
+      const res = await projectAnalysisApi.analyzeAndCreate({
         name: form.name.trim(),
-        description: form.description?.trim() || undefined,
-        project_type: type,
-      };
-      if (type !== 'zip_upload') {
-        payload.target_url = form.target_url.trim();
-      } else {
-        payload.upload_id = uploadResult.id;
-        if (uploadResult.framework) payload.framework = uploadResult.framework;
-        if (uploadResult.package_manager) payload.package_manager = uploadResult.package_manager;
-        if (form.build_command?.trim()) payload.build_command = form.build_command.trim();
-        if (form.start_command?.trim()) payload.start_command = form.start_command.trim();
-        if (form.health_check_url?.trim()) payload.health_check_url = form.health_check_url.trim();
-        if (form.app_port) payload.app_port = parseInt(form.app_port, 10);
+        description: form.description.trim() || null,
+        upload_id: uploadResult.id,
+        target_url: form.target_url.trim(),
+        force_create: forceCreate,
+      });
+
+      if (res.created && res.project?.id) {
+        navigate(`/projects/${res.project.id}/analysis`);
+        return;
       }
-      const project = await projectsApi.create(payload);
-      navigate(`/projects/${project.id}`);
+
+      if (res.requires_confirmation && res.match_validation) {
+        setMatchConfirmation(res.match_validation);
+        setAnalyzing(false);
+        setAnalysisPhase('');
+        return;
+      }
+
+      setError('Project analysis completed without creating a project record.');
     } catch (e) {
-      setError(e.message);
+      setError(e.message || 'Project validation and analysis failed.');
     } finally {
-      setSaving(false);
+      setAnalyzing(false);
+      setAnalysisPhase('');
     }
   };
 
   return (
     <div className="main-area">
       <PageHeader
-        title="New Project"
-        subtitle="Connect an application under test for automated agentic QA"
+        title="New Project — Upload & Local Analysis"
+        subtitle="Provide your source code ZIP and running local application URL so TestSphere can validate, inspect, and understand your application before test planning."
         back={() => navigate('/projects')}
       />
 
-      <div className="page-content"><div className="project-wizard">
-        <nav className="wizard-rail" aria-label="Project setup progress"><h2>Project setup</h2>{STEPS.map((label,i)=>
-          <button key={label} aria-current={i===step?'step':undefined} disabled={i>=step || saving} onClick={()=>setStep(i)}>
-            <span>{i<step?<Check size={14}/>:String(i+1).padStart(2,'0')}</span>{label}
-          </button>)}</nav><div className="wizard-form">
-
-        <div className="card" style={{ padding: '24px' }}>
-          {/* Step 0: Type Selector */}
-          {step === 0 && (
-            <div>
-              <div style={{ marginBottom: 16 }}>
-                <h2 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Select Entry Point
-                </h2>
-                <p className="text-xs text-muted mt-1">
-                  Choose how TestSphere accesses your application. Each entry point is isolated and validated before execution.
-                </p>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 10 }}>
-                {typeCards.map(card => {
-                  const Icon = card.icon;
-                  const isSelected = type === card.id;
-                  return (
-                    <button
-                      key={card.id}
-                      onClick={() => setType(card.id)}
-                      style={{
-                        background: isSelected ? 'var(--accent-subtle)' : 'var(--bg-card)',
-                        border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border-primary)'}`,
-                        borderRadius: 'var(--radius)',
-                        padding: '16px',
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        transition: 'all var(--transition-fast)',
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 14,
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: 'var(--radius-sm)',
-                          background: isSelected ? 'var(--accent-bg)' : 'var(--bg-elevated)',
-                          border: `1px solid ${isSelected ? 'var(--accent-border)' : 'var(--border-primary)'}`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                          color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
-                        }}
-                      >
-                        <Icon size={16} />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: '0.875rem',
-                            color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            marginBottom: 2,
-                          }}
-                        >
-                          {card.label}
-                        </div>
-                        <p className="text-xs text-muted mb-2">
-                          {card.description}
-                        </p>
-                        <code style={{ fontSize: '0.6875rem' }}>{card.example}</code>
-                      </div>
-                      {isSelected && (
-                        <CheckCircle2 size={16} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 4 }} />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Step 1: Configuration Form */}
-          {step === 1 && typeInfo && (
-            <div>
-              <div
-                className="flex items-center gap-2 mb-5"
-                style={{
-                  padding: '8px 12px',
-                  background: 'var(--bg-elevated)',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-primary)',
-                }}
-              >
-                <typeInfo.icon size={15} style={{ color: 'var(--accent)' }} />
-                <span style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-                  Configuring {typeInfo.label}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="page-content">
+        <div className="wizard-shell" style={{ maxWidth: 780 }}>
+          <div className="card" style={{ padding: '24px 26px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 14 }}>
                 <div className="form-group">
                   <label className="form-label" htmlFor="proj-name">
                     Project Name *
                   </label>
                   <input
                     id="proj-name"
+                    data-testid="project-name-input"
                     className="input"
-                    placeholder="e.g. Production Web App"
+                    placeholder="e.g. ShopSphere E-Commerce"
                     value={form.name}
                     onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
                   />
@@ -361,184 +309,239 @@ export default function NewProjectPage() {
 
                 <div className="form-group">
                   <label className="form-label" htmlFor="proj-desc">
-                    Description
+                    Description (optional)
                   </label>
                   <textarea
                     id="proj-desc"
+                    data-testid="project-description-input"
                     className="textarea"
                     rows={2}
-                    placeholder="Optional scope or notes for this test target"
+                    placeholder="Brief overview of what this application does or testing scope"
                     value={form.description}
                     onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
                   />
                 </div>
-
-                {(type === 'url' || type === 'local_url') && (
-                  <div className="form-group">
-                    <label className="form-label" htmlFor="proj-url">
-                      {type === 'url' ? 'Target URL *' : 'Local Server Address *'}
-                    </label>
-                    {type === 'local_url' && (
-                      <p className="text-xs text-muted mb-1">
-                        Must be reachable by the test runner. If running within Docker, use <code>http://host.docker.internal:3000</code>.
-                      </p>
-                    )}
-                    <input
-                      id="proj-url"
-                      className="input font-mono text-xs"
-                      placeholder={type === 'url' ? 'https://example.com' : 'http://localhost:3000'}
-                      value={form.target_url}
-                      onChange={e => setForm(f => ({ ...f, target_url: e.target.value }))}
-                    />
-                  </div>
-                )}
-
-                {type === 'zip_upload' && (
-                  <>
-                    <div className="form-group">
-                      <label className="form-label">Source Code Archive (.zip) *</label>
-                      <DropZone
-                        file={file}
-                        onFile={handleFile}
-                        progress={uploadProgress}
-                        uploading={uploading}
-                        uploadResult={uploadResult}
-                        uploadError={uploadError}
-                      />
-                    </div>
-
-                    {uploadResult && (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                        <div className="form-group">
-                          <label className="form-label" htmlFor="build-cmd">Build Command</label>
-                          <input
-                            id="build-cmd"
-                            className="input font-mono text-xs"
-                            placeholder={uploadResult.detected_scripts?.build || 'npm run build'}
-                            value={form.build_command}
-                            onChange={e => setForm(f => ({ ...f, build_command: e.target.value }))}
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label" htmlFor="start-cmd">Start Command</label>
-                          <input
-                            id="start-cmd"
-                            className="input font-mono text-xs"
-                            placeholder={uploadResult.detected_scripts?.start || 'npm start'}
-                            value={form.start_command}
-                            onChange={e => setForm(f => ({ ...f, start_command: e.target.value }))}
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label" htmlFor="health-url">Health Check Path</label>
-                          <input
-                            id="health-url"
-                            className="input font-mono text-xs"
-                            placeholder="http://localhost:3000"
-                            value={form.health_check_url}
-                            onChange={e => setForm(f => ({ ...f, health_check_url: e.target.value }))}
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label" htmlFor="app-port">App Port</label>
-                          <input
-                            id="app-port"
-                            type="number"
-                            className="input font-mono text-xs"
-                            placeholder="3000"
-                            value={form.app_port}
-                            onChange={e => setForm(f => ({ ...f, app_port: e.target.value }))}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
               </div>
-            </div>
-          )}
 
-          {/* Step 2: Confirmation / Review */}
-          {step === 2 && (
-            <div>
-              <h2 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
-                Review Configuration
-              </h2>
-              <p className="text-xs text-muted mb-4">
-                Confirm your settings before initializing this project.
-              </p>
-
+              {/* Mandatory Input A: Source Code ZIP */}
               <div
                 style={{
-                  background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-primary)',
-                  borderRadius: 'var(--radius)',
-                  overflow: 'hidden',
+                  borderTop: '1px solid var(--border-subtle)',
+                  paddingTop: 18,
                 }}
               >
-                {[
-                  ['Project Name', form.name],
-                  ['Project Type', typeInfo?.label],
-                  ['Description', form.description || '—'],
-                  type !== 'zip_upload' && ['Target URL', form.target_url],
-                  type === 'zip_upload' && uploadResult && ['Source Archive', uploadResult.original_filename],
-                  type === 'zip_upload' && uploadResult?.framework && ['Framework', uploadResult.framework],
-                  type === 'zip_upload' && uploadResult?.package_manager && ['Package Manager', uploadResult.package_manager],
-                  type === 'zip_upload' && form.build_command && ['Build Command', form.build_command],
-                  type === 'zip_upload' && form.start_command && ['Start Command', form.start_command],
-                ].filter(Boolean).map(([label, val], idx) => (
-                  <div
-                    key={label}
-                    className="flex items-start gap-4"
-                    style={{
-                      padding: '10px 14px',
-                      borderBottom: idx < 8 ? '1px solid var(--border-subtle)' : 'none',
-                    }}
-                  >
-                    <span className="text-xs text-muted" style={{ minWidth: 120 }}>{label}</span>
-                    <span className="text-xs font-mono text-primary" style={{ wordBreak: 'break-all' }}>{val}</span>
-                  </div>
-                ))}
+                <div className="flex items-center justify-between mb-2">
+                  <label className="form-label" style={{ marginBottom: 0 }}>
+                    1. Source Code Archive (.zip) *
+                  </label>
+                  <span className="text-xs text-muted">Mandatory</span>
+                </div>
+                <p className="text-xs text-muted mb-3">
+                  Upload a ZIP of your project root (or a nested top folder). Secret <code>.env</code> values are never extracted or stored.
+                </p>
+                <DropZone
+                  file={file}
+                  onFile={handleFile}
+                  onClear={handleClearFile}
+                  progress={uploadProgress}
+                  uploading={uploading}
+                  uploadResult={uploadResult}
+                  uploadError={uploadError}
+                />
               </div>
 
+              {/* Mandatory Input B: Running Local Application URL */}
+              <div
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  paddingTop: 18,
+                }}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <label className="form-label" htmlFor="proj-url" style={{ marginBottom: 0 }}>
+                    2. Running Application URL *
+                  </label>
+                  <span className="text-xs text-muted">Mandatory</span>
+                </div>
+                <div
+                  className="text-xs text-muted mb-2 flex items-start gap-2"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-primary)',
+                    borderRadius: 'var(--radius)',
+                    padding: '9px 12px',
+                  }}
+                >
+                  <Monitor size={14} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    Start your application locally first, then enter its reachable URL (e.g.{' '}
+                    <code>http://localhost:5175</code> or <code>http://127.0.0.1:3000</code>). If TestSphere backend runs inside Docker, use{' '}
+                    <code>http://host.docker.internal:PORT</code>.
+                  </div>
+                </div>
+                <input
+                  id="proj-url"
+                  data-testid="target-url-input"
+                  className="input font-mono text-xs"
+                  placeholder="http://localhost:5175"
+                  value={form.target_url}
+                  onChange={e => {
+                    setForm(f => ({ ...f, target_url: e.target.value }));
+                    setMatchConfirmation(null);
+                  }}
+                />
+              </div>
+
+              {analyzing && (
+                <div
+                  style={{
+                    padding: '14px 16px',
+                    background: 'var(--accent-bg)',
+                    border: '1px solid var(--accent-border)',
+                    borderRadius: 'var(--radius)',
+                  }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Spinner size="sm" />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
+                        Running Local Analysis Engine (0 AI Calls)
+                      </div>
+                      <div className="text-xs text-secondary mt-0.5">
+                        {analysisPhase || 'Inspecting source files, exploring live DOM read-only, correlating components, and building HTML/PDF/JSON reports…'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {error && (
-                <Alert type="error" style={{ marginTop: 16 }}>
-                  {error}
+                <Alert type="error">
+                  <div style={{ fontWeight: 600 }}>Validation / Analysis Error</div>
+                  <div className="text-xs mt-1">{error}</div>
                 </Alert>
               )}
+
+              {/* Explicit mismatch / weak match confirmation gate — never auto-approved */}
+              {matchConfirmation && (
+                <div
+                  style={{
+                    border: '1px solid var(--warning-border)',
+                    background: 'var(--warning-bg)',
+                    borderRadius: 'var(--radius)',
+                    padding: '16px 18px',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle size={17} style={{ color: 'var(--warning)' }} />
+                      <strong style={{ fontSize: '0.875rem', color: 'var(--text-primary)' }}>
+                        Source-to-Live Match Verification Warning
+                      </strong>
+                    </div>
+                    <Badge status={MATCH_BADGE_MAP[matchConfirmation.match_status] || 'failed'}>
+                      {MATCH_STATUS_LABEL[matchConfirmation.match_status] || matchConfirmation.match_status} · {matchConfirmation.confidence}%
+                    </Badge>
+                  </div>
+
+                  <p className="text-xs text-secondary mb-3">{matchConfirmation.summary}</p>
+
+                  {matchConfirmation.conflicting_evidence?.length > 0 && (
+                    <div className="mb-2">
+                      <div className="text-xs" style={{ fontWeight: 600, color: 'var(--failure)' }}>
+                        Conflicting Evidence:
+                      </div>
+                      <ul style={{ paddingLeft: 18, marginTop: 4 }}>
+                        {matchConfirmation.conflicting_evidence.map((ev, idx) => (
+                          <li key={idx} className="text-xs text-primary">{ev}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {matchConfirmation.supporting_evidence?.length > 0 && (
+                    <div className="mb-2">
+                      <div className="text-xs" style={{ fontWeight: 600, color: 'var(--success)' }}>
+                        Supporting Evidence:
+                      </div>
+                      <ul style={{ paddingLeft: 18, marginTop: 4 }}>
+                        {matchConfirmation.supporting_evidence.map((ev, idx) => (
+                          <li key={idx} className="text-xs text-secondary">{ev}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {matchConfirmation.missing_evidence?.length > 0 && (
+                    <div className="mb-3">
+                      <div className="text-xs text-muted" style={{ fontWeight: 600 }}>
+                        Missing Signals:
+                      </div>
+                      <ul style={{ paddingLeft: 18, marginTop: 4 }}>
+                        {matchConfirmation.missing_evidence.map((ev, idx) => (
+                          <li key={idx} className="text-xs text-muted">{ev}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setMatchConfirmation(null)}
+                    >
+                      Fix ZIP or URL
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="confirm-override-btn"
+                      disabled={analyzing}
+                      onClick={() => runAnalyzeAndCreate(true)}
+                    >
+                      <ShieldCheck size={13} /> Save Project &amp; Inspect Report Anyway
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Navigation Action Buttons */}
-        <div className="flex items-center justify-between mt-5">
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => step === 0 ? navigate('/projects') : setStep(s => s - 1)}
-          >
-            <ArrowLeft size={13} />
-            {step === 0 ? 'Cancel' : 'Back'}
-          </button>
+          <div className="flex items-center justify-between mt-5">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => navigate('/projects')}
+              disabled={analyzing}
+            >
+              <ArrowLeft size={13} /> Cancel
+            </button>
 
-          {step < 2 ? (
             <button
+              type="button"
+              data-testid="analyze-create-btn"
               className="btn btn-primary btn-sm"
-              disabled={step === 0 ? !canNextStep1 : !canNextStep2()}
-              onClick={() => setStep(s => s + 1)}
+              disabled={!canSubmit}
+              onClick={() => runAnalyzeAndCreate(false)}
             >
-              Continue <ArrowRight size={13} />
+              {analyzing ? (
+                <>
+                  <Spinner size="sm" /> Analyzing Project…
+                </>
+              ) : matchConfirmation ? (
+                <>
+                  <RefreshCw size={13} /> Re-validate Match &amp; Analyze
+                </>
+              ) : (
+                <>
+                  Validate, Analyze &amp; Create Project <ArrowRight size={13} />
+                </>
+              )}
             </button>
-          ) : (
-            <button
-              className="btn btn-primary btn-sm"
-              disabled={saving}
-              onClick={handleCreate}
-            >
-              {saving ? <><Spinner size="sm" /> Initializing Project…</> : 'Create Project'}
-            </button>
-          )}
+          </div>
         </div>
-      </div></div></div>
+      </div>
     </div>
   );
 }

@@ -27,6 +27,7 @@ import structlog
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.config import settings
+from app.services.project_intelligence_context import estimate_tokens
 
 log = structlog.get_logger()
 
@@ -76,12 +77,20 @@ class _CallMetrics:
         self.last_provider: Optional[str] = None
         self.last_model: Optional[str] = None
         self.last_elapsed_ms: int = 0
+        self.last_estimated_input_tokens: Optional[int] = None
+        self.last_prompt_tokens: Optional[int] = None
+        self.last_completion_tokens: Optional[int] = None
+        self.last_total_tokens: Optional[int] = None
 
     def reset(self) -> None:
         self.outbound_requests = 0
         self.last_provider = None
         self.last_model = None
         self.last_elapsed_ms = 0
+        self.last_estimated_input_tokens = None
+        self.last_prompt_tokens = None
+        self.last_completion_tokens = None
+        self.last_total_tokens = None
 
 
 _metrics = _CallMetrics()
@@ -90,6 +99,16 @@ _metrics = _CallMetrics()
 def get_outbound_request_count() -> int:
     """Return total outbound AI generation calls recorded in this process."""
     return _metrics.outbound_requests
+
+
+def get_last_token_usage() -> Dict[str, Optional[int]]:
+    """Return token estimate and provider-reported usage for the latest AI request."""
+    return {
+        "estimated_input_tokens": _metrics.last_estimated_input_tokens,
+        "prompt_tokens": _metrics.last_prompt_tokens,
+        "completion_tokens": _metrics.last_completion_tokens,
+        "total_tokens": _metrics.last_total_tokens,
+    }
 
 
 @contextmanager
@@ -104,6 +123,10 @@ def track_ai_requests() -> Iterator[_CallMetrics]:
         tracker.last_provider = _metrics.last_provider
         tracker.last_model = _metrics.last_model
         tracker.last_elapsed_ms = _metrics.last_elapsed_ms
+        tracker.last_estimated_input_tokens = _metrics.last_estimated_input_tokens
+        tracker.last_prompt_tokens = _metrics.last_prompt_tokens
+        tracker.last_completion_tokens = _metrics.last_completion_tokens
+        tracker.last_total_tokens = _metrics.last_total_tokens
 
 
 track_gemini_requests = track_ai_requests
@@ -204,8 +227,37 @@ def _derive_step_title(raw: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _parse_strict_int(
+    value: Any,
+    *,
+    field_name: str,
+    min_value: Optional[int] = None,
+) -> int:
+    """Validate integer fields strictly while deterministically normalizing unambiguous digit strings."""
+    if value is None:
+        raise ValueError(f"Field '{field_name}' is required and cannot be null (expected integer)")
+    if isinstance(value, bool):
+        raise ValueError(f"Field '{field_name}' cannot be boolean (expected integer)")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        stripped = value.strip()
+        if not re.fullmatch(r"[+-]?\d+", stripped):
+            raise ValueError(
+                f"Field '{field_name}' received ambiguous non-integer string {value!r}; expected integer"
+            )
+        parsed = int(stripped)
+    else:
+        raise ValueError(
+            f"Field '{field_name}' received invalid type '{type(value).__name__}'; expected integer"
+        )
+    if min_value is not None and parsed < min_value:
+        raise ValueError(f"Field '{field_name}' must be >= {min_value}, got {parsed}")
+    return parsed
+
+
 class AITestStep(BaseModel):
-    order: int = 1
+    order: int
     title: str
     description: Optional[str] = None
     action_type: str
@@ -216,6 +268,21 @@ class AITestStep(BaseModel):
     retry_count: int = 2
     is_sensitive: bool = False
     test_case_id: Optional[str] = None
+
+    @field_validator("order", mode="before")
+    @classmethod
+    def validate_step_order(cls, v: Any) -> int:
+        return _parse_strict_int(v, field_name="order", min_value=1)
+
+    @field_validator("timeout_ms", mode="before")
+    @classmethod
+    def validate_timeout_ms(cls, v: Any) -> int:
+        return _parse_strict_int(v, field_name="timeout_ms", min_value=1)
+
+    @field_validator("retry_count", mode="before")
+    @classmethod
+    def validate_retry_count(cls, v: Any) -> int:
+        return _parse_strict_int(v, field_name="retry_count", min_value=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -282,7 +349,14 @@ class AITestCase(BaseModel):
             return {}
         if not isinstance(v, dict):
             raise ValueError("execution_metadata must be an object")
-        return v
+        out = dict(v)
+        if "estimated_duration_s" in out and out["estimated_duration_s"] is not None:
+            out["estimated_duration_s"] = _parse_strict_int(
+                out["estimated_duration_s"],
+                field_name="execution_metadata.estimated_duration_s",
+                min_value=0,
+            )
+        return out
 
     @field_validator("selectors", mode="before")
     @classmethod
@@ -374,6 +448,11 @@ class AITestPlan(BaseModel):
     execution_metadata: Dict[str, Any] = Field(default_factory=dict)
     is_fallback: bool = False
 
+    @field_validator("total_test_cases", mode="before")
+    @classmethod
+    def validate_total_test_cases(cls, v: Any) -> int:
+        return _parse_strict_int(v, field_name="total_test_cases", min_value=0)
+
     @field_validator("assumptions", "warnings", mode="before")
     @classmethod
     def normalize_plan_string_lists(cls, v: Any) -> List[str]:
@@ -448,7 +527,7 @@ CRITICAL RULES:
 2. Produce:
    - `test_cases`: ONE distinct entry per requested scenario with sequential unique IDs (`TC-001`, `TC-002`, ...), `name`, `description`, `category`, `priority` (`critical|high|medium|low`), `test_type` (`UI|API|authentication|security|database`), `preconditions`, numbered `steps`, `expected_result`, `selectors`, and `execution_metadata`. Set `total_test_cases` to match `len(test_cases)`.
    - `steps`: Complete sequential Playwright-executable steps across ALL `test_cases`, linking every step's `test_case_id` to its corresponding `TC-00X` entry.
-   - CRITICAL STEP SCHEMA: EVERY step object in `steps` MUST contain a non-empty `"title"` AND ALL 11 required properties (`order`, `title`, `test_case_id`, `description`, `action_type`, `selector`, `value`, `assertion`, `timeout_ms`, `retry_count`, `is_sensitive`) in the exact same object structure — NEVER omit `"title"` or any property, even on large 100+ step plans.
+   - CRITICAL STEP SCHEMA: EVERY step object in `steps` MUST contain a non-empty `"title"`, an unquoted JSON integer `"order"` (`1, 2, ... 60`, NEVER quoted `"60"`), AND ALL 11 required properties (`order`, `title`, `test_case_id`, `description`, `action_type`, `selector`, `value`, `assertion`, `timeout_ms`, `retry_count`, `is_sensitive`) in the exact same object structure — NEVER omit `"title"` or `"order"` and NEVER quote integer fields (`order`, `timeout_ms`, `retry_count`, `total_test_cases`, `estimated_duration_s`), even on large 100+ step plans.
    - CRITICAL: `steps[].action_type` MUST be strictly one of these 12 exact strings: `navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `assert_text`, `assert_visible`, `assert_url`, `wait`, `screenshot`, `hover`. Never invent other values (such as `assert_not_visible`, `press`, `clear`, or `submit`).
 3. Optimize JSON compactness without omitting fields or dropping coverage: keep string values concise (<= 15 words), set `steps[].description` to `null` only explicitly as `"description": null` when `title` is self-explanatory, and use `[]` when no preconditions or selectors apply.
 4. Selector priority (CRITICAL — NEVER invent or guess `data-testid` values):
@@ -642,7 +721,10 @@ _GROQ_TEST_PLAN_JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "name": {"type": "string"},
-        "total_test_cases": {"type": "integer"},
+        "total_test_cases": {
+            "type": "integer",
+            "description": "Unquoted JSON integer matching length of test_cases (never a quoted string)",
+        },
         "test_cases": {
             "type": "array",
             "items": {
@@ -667,7 +749,10 @@ _GROQ_TEST_PLAN_JSON_SCHEMA: Dict[str, Any] = {
                     "execution_metadata": {
                         "type": "object",
                         "properties": {
-                            "estimated_duration_s": {"type": ["integer", "null"]},
+                            "estimated_duration_s": {
+                                "type": ["integer", "null"],
+                                "description": "Unquoted JSON integer seconds or null (never a quoted string)",
+                            },
                             "requires_auth": {"type": ["boolean", "null"]},
                         },
                         "required": ["estimated_duration_s", "requires_auth"],
@@ -695,7 +780,10 @@ _GROQ_TEST_PLAN_JSON_SCHEMA: Dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "order": {"type": "integer"},
+                    "order": {
+                        "type": "integer",
+                        "description": "Mandatory 1-based unquoted JSON integer step index (e.g. 1, 2, 60); NEVER a quoted string",
+                    },
                     "title": {
                         "type": "string",
                         "description": "Mandatory concise non-empty title required on every step",
@@ -709,8 +797,14 @@ _GROQ_TEST_PLAN_JSON_SCHEMA: Dict[str, Any] = {
                     "selector": {"type": ["string", "null"]},
                     "value": {"type": ["string", "null"]},
                     "assertion": {"type": ["string", "null"]},
-                    "timeout_ms": {"type": "integer"},
-                    "retry_count": {"type": "integer"},
+                    "timeout_ms": {
+                        "type": "integer",
+                        "description": "Unquoted JSON integer timeout in ms (e.g. 30000); NEVER a quoted string",
+                    },
+                    "retry_count": {
+                        "type": "integer",
+                        "description": "Unquoted JSON integer retry count (e.g. 2); NEVER a quoted string",
+                    },
                     "is_sensitive": {"type": "boolean"},
                 },
                 "required": [
@@ -783,12 +877,29 @@ def _groq_supports_strict_json_schema(model_name: str) -> bool:
     return (model_name or "").strip().lower() in _GROQ_STRICT_SCHEMA_MODELS
 
 
+def _extract_failed_node_preview(failed_str: str, err_msg: str) -> Optional[str]:
+    """Locate the specific failing JSON element referenced by Groq's pointer (e.g. /steps/59/order)."""
+    m = re.search(r"jsonschema:\s*'(/steps/(\d+)(?:/[^']*)?)'", err_msg or "")
+    if not m:
+        return None
+    try:
+        step_idx = int(m.group(2))
+        parsed = json.loads(failed_str)
+        steps = parsed.get("steps") if isinstance(parsed, dict) else None
+        if isinstance(steps, list) and 0 <= step_idx < len(steps):
+            return json.dumps(steps[step_idx])[:400]
+    except Exception:
+        pass
+    return None
+
+
 def _extract_groq_error_message(response: httpx.Response) -> str:
     try:
         payload = response.json()
         if isinstance(payload, dict):
             err = payload.get("error")
             if isinstance(err, dict):
+                msg_str = str(err.get("message") or err.get("code") or payload)
                 failed_gen = err.get("failed_generation")
                 if failed_gen:
                     failed_str = str(failed_gen)
@@ -796,9 +907,10 @@ def _extract_groq_error_message(response: httpx.Response) -> str:
                         "ai_service.groq_failed_generation",
                         status_code=response.status_code,
                         failed_generation_chars=len(failed_str),
+                        failed_node_preview=_extract_failed_node_preview(failed_str, msg_str),
                         failed_generation_tail=failed_str[-500:],
                     )
-                return str(err.get("message") or err.get("code") or payload)
+                return msg_str
             if err:
                 return str(err)
             if payload.get("detail"):
@@ -874,9 +986,16 @@ async def _execute_groq_generation(
         "Content-Type": "application/json",
     }
 
+    schema_tokens = estimate_tokens(json.dumps(response_schema)) if response_schema else 0
+    est_input_tokens = estimate_tokens(system_prompt) + estimate_tokens(prompt) + schema_tokens + 80
+
     _metrics.outbound_requests += 1
     _metrics.last_provider = "groq"
     _metrics.last_model = model_name
+    _metrics.last_estimated_input_tokens = est_input_tokens
+    _metrics.last_prompt_tokens = None
+    _metrics.last_completion_tokens = None
+    _metrics.last_total_tokens = None
 
     async with httpx.AsyncClient(timeout=timeout_seconds) as client:
         response = await client.post(endpoint, headers=headers, json=payload)
@@ -945,6 +1064,13 @@ async def _execute_groq_generation(
             f"Groq rejected the request (HTTP 400) for model '{model_name}': {err_msg}"
         )
 
+    if response.status_code == 413:
+        err_msg = _extract_groq_error_message(response)
+        raise AIConnectivityError(
+            f"Groq request exceeded token/payload limit (HTTP 413) for model '{model_name}': {err_msg}. "
+            "Reduce context or requirement size and retry."
+        )
+
     if not response.is_success:
         err_msg = _extract_groq_error_message(response)
         raise AIConnectivityError(
@@ -957,6 +1083,15 @@ async def _execute_groq_generation(
         raise AIResponseFormatError(
             f"Groq ({model_name}) returned non-JSON HTTP response: {exc}"
         ) from exc
+
+    usage = body.get("usage")
+    if isinstance(usage, dict):
+        if usage.get("prompt_tokens") is not None:
+            _metrics.last_prompt_tokens = int(usage["prompt_tokens"])
+        if usage.get("completion_tokens") is not None:
+            _metrics.last_completion_tokens = int(usage["completion_tokens"])
+        if usage.get("total_tokens") is not None:
+            _metrics.last_total_tokens = int(usage["total_tokens"])
 
     choices = body.get("choices") or []
     if not choices or not isinstance(choices, list):
@@ -1001,7 +1136,12 @@ async def _invoke_groq(
 
     model_name = (settings.GROQ_MODEL or "openai/gpt-oss-120b").strip()
     t0 = time.monotonic()
-    log.info("ai_service.request_started", provider="groq", model=model_name)
+    log.info(
+        "ai_service.request_started",
+        provider="groq",
+        model=model_name,
+        estimated_input_tokens=estimate_tokens(system_prompt) + estimate_tokens(prompt) + (estimate_tokens(json.dumps(response_schema)) if response_schema else 0) + 80,
+    )
 
     try:
         raw = await _execute_groq_generation(
@@ -1021,6 +1161,10 @@ async def _invoke_groq(
             elapsed_ms=elapsed_ms,
             response_chars=len(raw),
             outbound_requests=_metrics.outbound_requests,
+            estimated_input_tokens=_metrics.last_estimated_input_tokens,
+            prompt_tokens=_metrics.last_prompt_tokens,
+            completion_tokens=_metrics.last_completion_tokens,
+            total_tokens=_metrics.last_total_tokens,
         )
         return raw, model_name
     except (
@@ -1457,6 +1601,14 @@ async def generate_test_plan(
         "total_steps": len(plan.steps),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if _metrics.last_estimated_input_tokens is not None:
+        plan.execution_metadata["estimated_input_tokens"] = _metrics.last_estimated_input_tokens
+    if _metrics.last_prompt_tokens is not None or _metrics.last_total_tokens is not None:
+        plan.execution_metadata["provider_usage"] = {
+            "prompt_tokens": _metrics.last_prompt_tokens,
+            "completion_tokens": _metrics.last_completion_tokens,
+            "total_tokens": _metrics.last_total_tokens,
+        }
 
     log.info(
         "ai_service.plan_generated",

@@ -4,7 +4,7 @@ import {
   Globe, Monitor, Upload, Plus, Play,
   ChevronRight, History, Settings2, Trash2, FileText, ExternalLink
 } from 'lucide-react';
-import { projectsApi, plansApi, runsApi } from '../api/client.js';
+import { projectsApi, plansApi, runsApi, projectAnalysisApi } from '../api/client.js';
 import { Badge, Spinner, EmptyState, SkeletonCard, PageHeader, Alert } from '../components/ui.jsx';
 
 const TYPE_ICONS = { url: Globe, local_url: Monitor, zip_upload: Upload };
@@ -40,18 +40,21 @@ export default function ProjectDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [analysis, setAnalysis] = useState(null);
   const [tab, setTab] = useState('runs'); // 'runs' | 'plans' | 'settings'
 
   const load = useCallback(async () => {
     try {
-      const [proj, planList, runList] = await Promise.all([
+      const [proj, planList, runList, ana] = await Promise.all([
         projectsApi.get(id),
         plansApi.listForProject(id),
         runsApi.listForProject(id, 20, 0),
+        projectAnalysisApi.getLatest(id).catch(() => null),
       ]);
       setProject(proj);
       setPlans(planList);
       setRuns(runList);
+      setAnalysis(ana);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -147,6 +150,14 @@ export default function ProjectDetailPage() {
         back={() => navigate('/projects')}
         actions={
           <div className="flex gap-2">
+            {(analysis || (project?.upload_id && project?.target_url)) && (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => navigate(`/projects/${id}/analysis`)}
+              >
+                <FileText size={13} /> Analysis Report
+              </button>
+            )}
             <button
               className="btn btn-secondary btn-sm"
               onClick={() => navigate(`/projects/${id}/plans/new`)}

@@ -119,6 +119,29 @@ export const projectsApi = {
   dashboard: ()       => get('/api/projects/dashboard'),
 };
 
+// ── Project Analysis (Phase 1) ──────────────────────────────────────────────
+export const projectAnalysisApi = {
+  analyzeAndCreate: (data) =>
+    post('/api/projects/analyze-and-create', data, { timeoutMs: 120000 }),
+  analyzeExisting: (projectId, data = {}) =>
+    post(`/api/projects/${projectId}/analyze`, data, { timeoutMs: 120000 }),
+  getLatest: (projectId) =>
+    get(`/api/projects/${projectId}/analysis`),
+  history: (projectId) =>
+    get(`/api/projects/${projectId}/analysis/history`),
+  downloadUrl: (projectId, fmt) =>
+    `${BASE_URL}/api/projects/${projectId}/analysis/download/${fmt}`,
+  async download(projectId, fmt) {
+    const response = await fetch(this.downloadUrl(projectId, fmt), {
+      headers: { Authorization: `Bearer ${localStorage.getItem('ts_token') || ''}` },
+    });
+    if (!response.ok) {
+      throw new Error((await response.json().catch(() => ({}))).detail || `Failed to download ${fmt.toUpperCase()} report`);
+    }
+    return response.blob();
+  },
+};
+
 // ── Uploads ─────────────────────────────────────────────────────────────────
 export const uploadsApi = {
   upload: (file, onProgress) => {

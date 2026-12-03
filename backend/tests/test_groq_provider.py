@@ -858,3 +858,190 @@ async def test_groq_400_missing_title_schema_error_rejected_cleanly_zero_writes(
     assert (await test_db.execute(select(TestStep))).scalars().all() == []
     plans_dir = tmp_path / "plans"
     assert not plans_dir.exists() or list(plans_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_unambiguous_string_order_normalized_while_malformed_order_rejected(
+    client, test_db, auth_project, tmp_path, monkeypatch
+):
+    """
+    Verify unambiguous digit strings like '60' normalize deterministically to integer 60
+    across large plans, while ambiguous/non-numeric/boolean values fail with 0 DB writes.
+    """
+    from app.config import settings
+    from app.services.ai_service import AITestStep, _GROQ_TEST_PLAN_JSON_SCHEMA
+
+    assert _GROQ_TEST_PLAN_JSON_SCHEMA["properties"]["steps"]["items"]["properties"]["order"]["type"] == "integer"
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_mocked_unit_key")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "ARTIFACT_DIR", str(tmp_path))
+
+    # Direct Pydantic checks: reject booleans, floats, non-integer strings, None
+    for bad_val in (True, False, 60.5, "step-60", "sixty", "", None, 0):
+        with pytest.raises(ValueError):
+            AITestStep(order=bad_val, title="Bad order", action_type="click", selector="#btn")
+
+    # End-to-end 65-step plan where step 60 has unambiguous string "60"
+    steps = [
+        {
+            "order": "60" if i == 60 else i,
+            "title": f"Step {i} verify",
+            "test_case_id": "TC-001",
+            "description": None,
+            "action_type": "click",
+            "selector": f"#item-{i}",
+            "value": None,
+            "assertion": None,
+            "timeout_ms": "30000" if i == 60 else 30000,
+            "retry_count": "2" if i == 60 else 2,
+            "is_sensitive": False,
+        }
+        for i in range(1, 66)
+    ]
+    payload = json.dumps({
+        "name": "65 Step Numeric Order Normalization",
+        "total_test_cases": "1",
+        "test_cases": [{"id": "TC-001", "name": "Large Flow", "expected_result": "Passes", "selectors": []}],
+        "steps": steps,
+    })
+
+    captured_requests, _ = _install_fake_groq_client(
+        monkeypatch,
+        lambda u, h, p: httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": payload}}]}),
+    )
+    _, project, headers = auth_project
+
+    with track_ai_requests() as tracker:
+        resp = await client.post(
+            "/api/test-plans/generate",
+            json={"project_id": project.id, "requirements": "Execute 65 step flow"},
+            headers=headers,
+        )
+
+    assert resp.status_code == 201, resp.text
+    assert tracker.outbound_requests == 1
+    assert len(captured_requests) == 1
+    req_schema = captured_requests[0]["json"]["response_format"]["json_schema"]
+    assert req_schema["strict"] is True
+    assert req_schema["schema"]["properties"]["steps"]["items"]["properties"]["order"]["type"] == "integer"
+    assert [s["order"] for s in resp.json()["steps"]] == list(range(1, 66))
+
+    # Ambiguous string-order must fail cleanly with 0 additional DB writes
+    bad_payload = json.dumps({
+        "name": "Malformed String Order",
+        "total_test_cases": 1,
+        "test_cases": [{"id": "TC-001", "name": "Bad Order", "expected_result": "Fails", "selectors": []}],
+        "steps": [{"order": "step-60", "title": "Click item", "action_type": "click", "selector": "#btn"}],
+    })
+    _install_fake_groq_client(
+        monkeypatch,
+        lambda u, h, p: httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": bad_payload}}]}),
+    )
+    with track_ai_requests() as bad_tracker:
+        bad_resp = await client.post(
+            "/api/test-plans/generate",
+            json={"project_id": project.id, "requirements": "Invalid step order format"},
+            headers=headers,
+        )
+    assert bad_resp.status_code == 502
+    assert bad_tracker.outbound_requests == 1
+    saved_plans = (await test_db.execute(select(TestPlan))).scalars().all()
+    assert len(saved_plans) == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_order_field_rejected_cleanly_zero_writes(
+    client, test_db, auth_project, tmp_path, monkeypatch
+):
+    """Verify missing 'order' field in an AI step is rejected loudly rather than silently defaulted."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_mocked_unit_key")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "ARTIFACT_DIR", str(tmp_path))
+
+    payload = json.dumps({
+        "name": "Missing Order Plan",
+        "total_test_cases": 1,
+        "test_cases": [{"id": "TC-001", "name": "Check", "expected_result": "Fails", "selectors": []}],
+        "steps": [
+            {"order": 1, "title": "Navigate home", "action_type": "navigate", "value": "http://localhost:5175"},
+            {"title": "Missing order click", "action_type": "click", "selector": "#btn"},
+        ],
+    })
+    _install_fake_groq_client(
+        monkeypatch,
+        lambda u, h, p: httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": payload}}]}),
+    )
+    _, project, headers = auth_project
+
+    with track_ai_requests() as tracker:
+        resp = await client.post(
+            "/api/test-plans/generate",
+            json={"project_id": project.id, "requirements": "Test missing order rejection"},
+            headers=headers,
+        )
+
+    assert resp.status_code == 502
+    assert "order" in resp.json()["detail"].lower()
+    assert tracker.outbound_requests == 1
+    assert (await test_db.execute(select(TestPlan))).scalars().all() == []
+    assert (await test_db.execute(select(TestStep))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_groq_400_string_order_at_step_59_rejected_with_diagnostics_zero_writes(
+    client, test_db, auth_project, tmp_path, monkeypatch
+):
+    """Verify Groq HTTP 400 /steps/59/order type failure extracts failing step diagnostics, makes 1 request, writes 0 rows."""
+    from app.config import settings
+    from app.services.ai_service import _extract_failed_node_preview
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_mocked_unit_key")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "ARTIFACT_DIR", str(tmp_path))
+
+    failed_steps = [
+        {"order": "60" if i == 59 else i + 1, "title": f"Step {i + 1}", "action_type": "click", "selector": f"#s{i}"}
+        for i in range(62)
+    ]
+    failed_gen_str = json.dumps({"steps": failed_steps})
+    err_msg = (
+        "Generated JSON does not match the expected schema. Error: "
+        "jsonschema: '/steps/59/order' does not validate: Expected type: integer, Received type: string"
+    )
+    preview = _extract_failed_node_preview(failed_gen_str, err_msg)
+    assert preview is not None and '"order": "60"' in preview
+
+    captured_requests, _ = _install_fake_groq_client(
+        monkeypatch,
+        lambda u, h, p: httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "json_validate_failed",
+                    "message": err_msg,
+                    "failed_generation": failed_gen_str,
+                }
+            },
+        ),
+    )
+    _, project, headers = auth_project
+
+    with track_ai_requests() as tracker:
+        resp = await client.post(
+            "/api/test-plans/generate",
+            json={"project_id": project.id, "requirements": "Generate large 60+ step e-commerce flow"},
+            headers=headers,
+        )
+
+    assert resp.status_code == 502
+    assert "/steps/59/order" in resp.json()["detail"]
+    assert len(captured_requests) == 1
+    assert tracker.outbound_requests == 1
+    assert (await test_db.execute(select(TestPlan))).scalars().all() == []
+    assert (await test_db.execute(select(TestStep))).scalars().all() == []

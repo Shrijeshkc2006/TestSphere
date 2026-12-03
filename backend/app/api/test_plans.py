@@ -6,26 +6,30 @@ from typing import Dict, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, desc
 from sqlalchemy.orm import selectinload
 
 import structlog
 
 from app.config import settings
 from app.database import get_db
-from app.models import User, Project, TestPlan, TestStep, GeneratedTest, TestPlanStatus
+from app.models import User, Project, ProjectAnalysis, TestPlan, TestStep, GeneratedTest, TestPlanStatus
 from app.schemas import (
     TestPlanCreate, TestPlanOut, TestPlanGenerateRequest,
     TestStepCreate, TestStepOut, GeneratedTestOut,
 )
 from app.auth import get_current_user
 from app.services.ai_service import (
+    _GROQ_TEST_PLAN_JSON_SCHEMA,
+    _PLAN_SYSTEM_PROMPT,
+    _PLAN_USER_TEMPLATE,
     generate_test_plan,
+    get_last_token_usage,
     AIAuthenticationError,
     AIConfigurationError,
     AIConnectivityError,
-    AIQuotaExceededError,
     AIResponseFormatError,
+    AIQuotaExceededError,
     AIServiceUnavailableError,
     AITimeoutError,
 )
@@ -37,6 +41,7 @@ from app.services.test_generator import (
     generate_playwright_test,
     extract_step_scenario_mapping,
 )
+from app.services.project_intelligence_context import assemble_budgeted_generation_context
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -155,6 +160,20 @@ async def create_plan(
     if not proj.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Project not found")
 
+    ai_plan.execution_metadata = {
+        **(ai_plan.execution_metadata or {}),
+        "token_budget_report": {
+            **token_budget_report,
+            "provider_reported_usage": get_last_token_usage(),
+        },
+    }
+    if intel_selection_meta:
+        ai_plan.execution_metadata = {
+            **(ai_plan.execution_metadata or {}),
+            "project_intelligence_used": True,
+            "project_intelligence": intel_selection_meta,
+        }
+
     plan = TestPlan(
         project_id=data.project_id,
         name=data.name,
@@ -192,18 +211,50 @@ async def generate_plan(
         raise HTTPException(status_code=404, detail="Project not found")
 
     dom_result = None
-    generation_context = project.description
     if project.target_url and settings.AI_DOM_GROUNDING_ENABLED and settings.AI_AVAILABLE:
         try:
             dom_result = await asyncio.to_thread(inspect_target_dom, project.target_url)
-            if dom_result and dom_result.inspected and dom_result.dom_summary:
-                generation_context = (
-                    f"{project.description}\n\n{dom_result.dom_summary}"
-                    if project.description
-                    else dom_result.dom_summary
-                )
         except Exception as dom_exc:
             log.warning("test_plans.dom_grounding_skipped", project_id=data.project_id, error=str(dom_exc))
+
+    # Consume stored Project Intelligence + live DOM grounding strictly within prompt token budget (0 extra AI calls)
+    analysis_res = await db.execute(
+        select(ProjectAnalysis)
+        .where(ProjectAnalysis.project_id == data.project_id)
+        .order_by(desc(ProjectAnalysis.created_at))
+        .limit(1)
+    )
+    latest_analysis = analysis_res.scalar_one_or_none()
+    assembled = assemble_budgeted_generation_context(
+        system_prompt=_PLAN_SYSTEM_PROMPT,
+        user_template=_PLAN_USER_TEMPLATE,
+        response_schema=_GROQ_TEST_PLAN_JSON_SCHEMA,
+        target_url=project.target_url,
+        framework=project.framework,
+        requirements=data.requirements,
+        project_description=project.description,
+        dom_result=dom_result,
+        analysis_data=latest_analysis.analysis_data if latest_analysis else None,
+    )
+    generation_context = assembled.get("generation_context")
+    token_budget_report = assembled.get("token_budget_report") or {}
+    intel_selection_meta = None
+    if latest_analysis and latest_analysis.analysis_data:
+        intel_selection_meta = {
+            "analysis_id": latest_analysis.id,
+            **(assembled.get("selection_summary") or {}),
+        }
+
+    log.info(
+        "test_plans.prompt_token_budget",
+        project_id=data.project_id,
+        estimated_total_input_tokens=token_budget_report.get("estimated_total_input_tokens"),
+        token_budget_target=token_budget_report.get("token_budget_target"),
+        dom_grounding_tokens=token_budget_report.get("dom_grounding_tokens"),
+        project_intelligence_tokens=token_budget_report.get("project_intelligence_tokens"),
+        budget_reached=token_budget_report.get("budget_reached"),
+        within_budget=token_budget_report.get("within_budget"),
+    )
 
     try:
         ai_plan = await generate_test_plan(
@@ -272,6 +323,20 @@ async def generate_plan(
             ai_plan.warnings = list(ai_plan.warnings or []) + [
                 f"Unverified <select> option value(s): {'; '.join(opt_notes)}"
             ]
+
+    ai_plan.execution_metadata = {
+        **(ai_plan.execution_metadata or {}),
+        "token_budget_report": {
+            **token_budget_report,
+            "provider_reported_usage": get_last_token_usage(),
+        },
+    }
+    if intel_selection_meta:
+        ai_plan.execution_metadata = {
+            **(ai_plan.execution_metadata or {}),
+            "project_intelligence_used": True,
+            "project_intelligence": intel_selection_meta,
+        }
 
     plan = TestPlan(
         project_id=data.project_id,

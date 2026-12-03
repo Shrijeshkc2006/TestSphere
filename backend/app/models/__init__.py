@@ -133,6 +133,12 @@ class Project(Base):
     upload: Mapped[Optional["Upload"]] = relationship("Upload", back_populates="project")
     test_plans: Mapped[List["TestPlan"]] = relationship("TestPlan", back_populates="project")
     test_runs: Mapped[List["TestRun"]] = relationship("TestRun", back_populates="project")
+    analyses: Mapped[List["ProjectAnalysis"]] = relationship(
+        "ProjectAnalysis",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        order_by="ProjectAnalysis.created_at.desc()",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -344,3 +350,33 @@ class Artifact(Base):
 
     run: Mapped["TestRun"] = relationship("TestRun", back_populates="artifacts")
     step_result: Mapped[Optional["StepResult"]] = relationship("StepResult", back_populates="artifacts")
+
+
+# ---------------------------------------------------------------------------
+# ProjectAnalysis (Phase 1 local static + live DOM project understanding)
+# ---------------------------------------------------------------------------
+
+class ProjectAnalysis(Base):
+    __tablename__ = "project_analyses"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id"), nullable=False, index=True)
+    upload_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("uploads.id"), nullable=True)
+    target_url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(40), default="completed")
+    match_status: Mapped[str] = mapped_column(String(40), default="unable_to_determine")
+    match_confidence: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Full structured local analysis report JSON (reusable by Phase 2)
+    analysis_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+    report_html_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    report_pdf_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    report_json_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    project: Mapped["Project"] = relationship("Project", back_populates="analyses")

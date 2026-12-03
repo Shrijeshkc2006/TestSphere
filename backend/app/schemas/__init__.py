@@ -304,3 +304,80 @@ class DashboardStats(BaseModel):
     avg_duration_ms: Optional[float]
     healed_steps: int
     recent_runs: List[TestRunOut] = []
+
+
+# ---------------------------------------------------------------------------
+# Project Analysis (Phase 1)
+# ---------------------------------------------------------------------------
+
+class ZipUrlMatchSignal(BaseModel):
+    signal: str
+    status: str  # matched | partial | conflict | missing
+    detail: str
+    weight: int = 0
+
+
+class ZipUrlMatchValidation(BaseModel):
+    match_status: str  # strong_match | partial_match | weak_match | mismatch | unable_to_determine
+    confidence: int  # 0..100
+    approved: bool
+    summary: str
+    supporting_evidence: List[str] = []
+    conflicting_evidence: List[str] = []
+    missing_evidence: List[str] = []
+    warnings: List[str] = []
+    signals: List[ZipUrlMatchSignal] = []
+
+
+class AnalyzeAndCreateProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    description: Optional[str] = None
+    upload_id: str = Field(..., min_length=1)
+    target_url: str = Field(..., min_length=1)
+    force_create: bool = False
+
+
+class AnalyzeExistingProjectRequest(BaseModel):
+    upload_id: Optional[str] = None
+    target_url: Optional[str] = None
+
+
+class ProjectAnalysisOut(BaseModel):
+    id: str
+    project_id: str
+    upload_id: Optional[str] = None
+    target_url: Optional[str] = None
+    status: str
+    match_status: str
+    match_confidence: int
+    analysis_version: Optional[str] = None
+    summary: Optional[str] = None
+    analysis_data: Dict[str, Any] = {}
+    has_html_report: bool = False
+    has_pdf_report: bool = False
+    has_json_report: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ProjectAnalysisHistoryItem(BaseModel):
+    id: str
+    project_id: str
+    target_url: Optional[str] = None
+    status: str
+    match_status: str
+    match_confidence: int
+    analysis_version: Optional[str] = None
+    summary: Optional[str] = None
+    created_at: datetime
+
+
+class AnalyzeAndCreateProjectResponse(BaseModel):
+    created: bool
+    requires_confirmation: bool = False
+    project: Optional[ProjectOut] = None
+    analysis: Optional[ProjectAnalysisOut] = None
+    match_validation: ZipUrlMatchValidation
+    preview_analysis: Optional[Dict[str, Any]] = None

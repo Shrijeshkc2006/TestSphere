@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage.jsx';
 import ProjectsPage from './pages/ProjectsPage.jsx';
 import NewProjectPage from './pages/NewProjectPage.jsx';
 import ProjectDetailPage from './pages/ProjectDetailPage.jsx';
+import ProjectAnalysisReportPage from './pages/ProjectAnalysisReportPage.jsx';
 import TestPlansPage from './pages/TestPlansPage.jsx';
 import NewPlanPage from './pages/NewPlanPage.jsx';
 import PlanDetailPage from './pages/PlanDetailPage.jsx';
@@ -47,6 +48,7 @@ function ProtectedLayout() {
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/new" element={<NewProjectPage />} />
           <Route path="/projects/:id" element={<ProjectDetailPage />} />
+          <Route path="/projects/:id/analysis" element={<ProjectAnalysisReportPage />} />
           <Route path="/projects/:projectId/plans/new" element={<NewPlanPage />} />
           <Route path="/plans" element={<TestPlansPage />} />
           <Route path="/plans/:planId" element={<PlanDetailPage />} />
