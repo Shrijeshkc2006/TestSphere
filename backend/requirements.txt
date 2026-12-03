@@ -21,6 +21,7 @@ python-jose[cryptography]==3.3.0
 
 # Celery / Redis
 celery==5.4.0
+kombu==5.4.2
 redis==5.2.1
 flower==2.0.1
 

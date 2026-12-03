@@ -4,20 +4,23 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from google.api_core.exceptions import ResourceExhausted
+from google.api_core.exceptions import DeadlineExceeded, ResourceExhausted, ServiceUnavailable
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 from app.main import app
 from app.database import get_db, Base
 from app.auth import get_password_hash, create_access_token
-from app.models import User, Project, TestPlan
+from app.models import User, Project, TestPlan, TestStep
 from app.services import ai_service
 from app.services.ai_service import (
     generate_test_plan,
     track_gemini_requests,
     AIQuotaExceededError,
     AIResponseFormatError,
+    AIServiceUnavailableError,
+    AITimeoutError,
 )
 
 
@@ -35,7 +38,10 @@ async def test_db():
 
 
 @pytest_asyncio.fixture
-async def client(test_db):
+async def client(test_db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "AI_DOM_GROUNDING_ENABLED", False)
+
     async def override_get_db():
         yield test_db
 
@@ -125,6 +131,7 @@ async def test_single_outbound_request_for_45_scenarios_and_persistence(
     """Tests A, B, C & D: 45 scenarios in 1 Gemini call, persisted in DB, 0 calls on reload/codegen."""
     from app.config import settings
 
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
@@ -198,6 +205,7 @@ async def test_quota_429_single_attempt_and_preserves_existing_plans(
     """Test E: Simulated 429 must NOT trigger retries, returns 429 + Retry-After, preserves existing plans."""
     from app.config import settings
 
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
@@ -250,6 +258,7 @@ async def test_max_tokens_truncation_raises_format_error(monkeypatch):
     """Verify MAX_TOKENS truncation fails loudly rather than returning an incomplete plan."""
     from app.config import settings
 
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
@@ -278,6 +287,7 @@ async def test_selectors_null_missing_empty_and_object_variants_single_call(
     """Verify selectors=None, omitted selectors, selectors=[], valid selector objects/strings, and Playwright codegen."""
     from app.config import settings
 
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
@@ -419,3 +429,134 @@ def test_invalid_selector_data_rejected(bad_selectors):
             expected_result="Should fail validation",
             selectors=bad_selectors,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_status", "expected_phrase"),
+    [
+        (
+            lambda: ServiceUnavailable("503 Service temporarily unavailable due to high demand."),
+            503,
+            "503",
+        ),
+        (
+            lambda: DeadlineExceeded("504 Deadline Exceeded waiting for model response."),
+            504,
+            "504",
+        ),
+        (
+            lambda: ResourceExhausted(
+                "429 Quota exceeded for quota metric 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'."
+            ),
+            429,
+            "daily quota",
+        ),
+    ],
+)
+async def test_gemini_error_classification_single_attempt_and_zero_db_writes(
+    client, test_db, auth_project, tmp_path, monkeypatch, exc_factory, expected_status, expected_phrase
+):
+    """Verify 503/504/daily-429 map accurately, make exactly 1 outbound request, and write 0 DB rows or files."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-3.5-flash")
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "ARTIFACT_DIR", str(tmp_path))
+
+    sdk_attempts = 0
+
+    class FailingModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def generate_content_async(self, prompt, request_options=None):
+            nonlocal sdk_attempts
+            sdk_attempts += 1
+            raise exc_factory()
+
+    monkeypatch.setattr(ai_service.genai, "configure", lambda **kw: None)
+    monkeypatch.setattr(ai_service.genai, "GenerativeModel", FailingModel)
+
+    _, project, headers = auth_project
+
+    with track_gemini_requests() as tracker:
+        resp = await client.post(
+            "/api/test-plans/generate",
+            json={"project_id": project.id, "requirements": "Verify checkout flow"},
+            headers=headers,
+        )
+
+    assert resp.status_code == expected_status, resp.text
+    assert expected_phrase in resp.json()["detail"].lower()
+    assert sdk_attempts == 1
+    assert tracker.outbound_requests == 1
+
+    # Confirm zero database writes and zero artifact metadata files on failed generation
+    plans = (await test_db.execute(select(TestPlan))).scalars().all()
+    steps = (await test_db.execute(select(TestStep))).scalars().all()
+    assert plans == []
+    assert steps == []
+    plans_dir = tmp_path / "plans"
+    assert not plans_dir.exists() or list(plans_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_gemini_timeout_setting_propagated_to_sdk(monkeypatch):
+    """Verify configured GEMINI_TIMEOUT_SECONDS flows to SDK request_options with retry=None."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-3.5-flash")
+    monkeypatch.setattr(settings, "GEMINI_TIMEOUT_SECONDS", 45)
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+
+    seen_options = []
+    payload = json.dumps(
+        {
+            "name": "Configured Timeout Plan",
+            "total_test_cases": 1,
+            "test_cases": [
+                {
+                    "id": "TC-001",
+                    "name": "Open homepage",
+                    "expected_result": "Homepage loads",
+                    "selectors": [],
+                }
+            ],
+            "steps": [
+                {
+                    "order": 1,
+                    "test_case_id": "TC-001",
+                    "title": "Navigate home",
+                    "action_type": "navigate",
+                    "value": "http://localhost:5175",
+                }
+            ],
+        }
+    )
+
+    class InspectOptionsModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def generate_content_async(self, prompt, request_options=None):
+            seen_options.append(request_options)
+            return SimpleNamespace(
+                text=payload,
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+            )
+
+    monkeypatch.setattr(ai_service.genai, "configure", lambda **kw: None)
+    monkeypatch.setattr(ai_service.genai, "GenerativeModel", InspectOptionsModel)
+
+    with track_gemini_requests() as tracker:
+        plan = await generate_test_plan("Open homepage", "http://localhost:5175")
+
+    assert tracker.outbound_requests == 1
+    assert seen_options == [{"retry": None, "timeout": 45}]
+    assert plan.total_test_cases == 1
+    assert plan.steps[0].title == "Navigate home"

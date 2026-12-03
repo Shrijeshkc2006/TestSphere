@@ -1,17 +1,18 @@
 """
-AI service — Single-request Gemini-backed test plan generation.
+AI service — Single-request multi-provider test plan generation (Groq primary, Gemini optional).
 
 Architecture & guarantees:
-- Executes EXACTLY ONE outbound Gemini generation call per test-plan submission
-  via Google's official SDK (`google-generativeai`) with transport-level retries
-  disabled (`request_options={"retry": None}`).
-- Uses native Gemini JSON mode (`response_mime_type="application/json"`) with full
-  65,536-token output capacity so large multi-scenario plans complete in one response.
+- Executes EXACTLY ONE outbound AI generation call per test-plan submission:
+  - Primary (`AI_PROVIDER=groq`): OpenAI-compatible Chat Completions request via `httpx`
+    to `https://api.groq.com/openai/v1/chat/completions` using strict `json_schema` output
+    when supported by the configured model (e.g., `openai/gpt-oss-120b`), with zero retries.
+  - Optional (`AI_PROVIDER=gemini`): Google's official SDK (`google-generativeai`) with
+    transport-level retries disabled (`request_options={"retry": None}`).
+- Never performs automatic provider fallback, model switching, or secondary repair calls.
 - Performs all structural & schema validation locally with Pydantic.
-- Handles HTTP 429 / ResourceExhausted explicitly via `AIQuotaExceededError`, extracting
-  Google's `retryDelay` without triggering immediate retry storms.
-- Detects `MAX_TOKENS` truncation cleanly rather than returning incomplete plans.
+- Handles HTTP 401/403, 429, 503, and 504 explicitly and detects output truncation cleanly.
 """
+import asyncio
 import json
 import math
 import re
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Iterator, Union
 
 import google.generativeai as genai
+import httpx
 import structlog
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
@@ -71,11 +73,13 @@ _VALID_TEST_TYPES = {"UI", "API", "authentication", "security", "database"}
 class _CallMetrics:
     def __init__(self) -> None:
         self.outbound_requests: int = 0
+        self.last_provider: Optional[str] = None
         self.last_model: Optional[str] = None
         self.last_elapsed_ms: int = 0
 
     def reset(self) -> None:
         self.outbound_requests = 0
+        self.last_provider = None
         self.last_model = None
         self.last_elapsed_ms = 0
 
@@ -84,21 +88,25 @@ _metrics = _CallMetrics()
 
 
 def get_outbound_request_count() -> int:
-    """Return total outbound Gemini generate_content calls recorded in this process."""
+    """Return total outbound AI generation calls recorded in this process."""
     return _metrics.outbound_requests
 
 
 @contextmanager
-def track_gemini_requests() -> Iterator[_CallMetrics]:
-    """Context manager to assert exact outbound Gemini calls during tests."""
+def track_ai_requests() -> Iterator[_CallMetrics]:
+    """Context manager to assert exact outbound AI calls during tests."""
     start_count = _metrics.outbound_requests
     tracker = _CallMetrics()
     try:
         yield tracker
     finally:
         tracker.outbound_requests = _metrics.outbound_requests - start_count
+        tracker.last_provider = _metrics.last_provider
         tracker.last_model = _metrics.last_model
         tracker.last_elapsed_ms = _metrics.last_elapsed_ms
+
+
+track_gemini_requests = track_ai_requests
 
 
 # ---------------------------------------------------------------------------
@@ -110,19 +118,37 @@ class AIServiceError(Exception):
 
 
 class AIConfigurationError(AIServiceError):
-    """Raised when required AI configuration (e.g., GOOGLE_API_KEY or model) is invalid/missing."""
+    """Raised when required AI configuration (e.g., API key, provider, or model) is invalid/missing."""
+
+
+class AIAuthenticationError(AIConfigurationError):
+    """Raised when the upstream AI provider rejects authentication credentials (HTTP 401/403)."""
 
 
 class AIConnectivityError(AIServiceError):
-    """Raised when Google Gemini API calls fail due to auth, network, quota, or model errors."""
+    """Raised when upstream AI API calls fail due to network, quota, availability, or timeout errors."""
 
 
 class AIQuotaExceededError(AIConnectivityError):
     """Raised when Google Gemini returns 429 / ResourceExhausted quota limit exceeded."""
 
-    def __init__(self, message: str, retry_after_seconds: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        retry_after_seconds: Optional[int] = None,
+        is_daily_quota: bool = False,
+    ) -> None:
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+        self.is_daily_quota = is_daily_quota
+
+
+class AIServiceUnavailableError(AIConnectivityError):
+    """Raised when Google Gemini returns 503 / ServiceUnavailable due to transient upstream load."""
+
+
+class AITimeoutError(AIConnectivityError):
+    """Raised when Google Gemini returns 504 / DeadlineExceeded or exceeds request timeout."""
 
 
 class AIResponseFormatError(AIServiceError):
@@ -132,6 +158,51 @@ class AIResponseFormatError(AIServiceError):
 # ---------------------------------------------------------------------------
 # Pydantic output schemas
 # ---------------------------------------------------------------------------
+
+def _derive_step_title(raw: Dict[str, Any]) -> Optional[str]:
+    """Derive a deterministic, meaning-preserving title only when existing fields carry real step context."""
+    desc = str(raw.get("description") or "").strip()
+    if desc:
+        return desc[:255]
+
+    action_raw = str(raw.get("action_type") or "").strip().lower()
+    action = _ACTION_ALIASES.get(action_raw, action_raw)
+    if action not in _VALID_ACTION_TYPES:
+        return None
+
+    selector = str(raw.get("selector") or "").strip()
+    assertion = str(raw.get("assertion") or "").strip()
+    is_sensitive = bool(raw.get("is_sensitive", False))
+    value = "" if is_sensitive else str(raw.get("value") or "").strip()
+
+    if action == "navigate" and value:
+        return f"Navigate to {value}"[:255]
+    if action == "click" and selector:
+        return f"Click {selector}"[:255]
+    if action == "fill" and selector:
+        return f"Fill {selector}"[:255]
+    if action == "select" and selector:
+        return f"Select option in {selector}"[:255]
+    if action in ("check", "uncheck") and selector:
+        return f"{action.capitalize()} {selector}"[:255]
+    if action == "hover" and selector:
+        return f"Hover over {selector}"[:255]
+    if action == "assert_visible" and selector:
+        return f"Verify {selector} visible"[:255]
+    if action == "assert_text":
+        target = assertion or value or selector
+        if target:
+            return f"Assert text {target}"[:255]
+    if action == "assert_url":
+        target = assertion or value
+        if target:
+            return f"Assert URL {target}"[:255]
+    if action == "wait":
+        target = selector or value
+        if target:
+            return f"Wait for {target}"[:255]
+    return None
+
 
 class AITestStep(BaseModel):
     order: int = 1
@@ -145,6 +216,30 @@ class AITestStep(BaseModel):
     retry_count: int = 2
     is_sensitive: bool = False
     test_case_id: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_step_title(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        raw_title = data.get("title")
+        if isinstance(raw_title, str) and raw_title.strip():
+            updated = dict(data)
+            updated["title"] = raw_title.strip()[:255]
+            return updated
+
+        derived = _derive_step_title(data)
+        if derived:
+            updated = dict(data)
+            updated["title"] = derived
+            return updated
+
+        order_label = data.get("order", "unknown")
+        state = "blank" if isinstance(raw_title, str) else "missing"
+        raise ValueError(
+            f"Step (order={order_label}) has {state} required 'title' and lacks sufficient fields "
+            "(description, selector, value, or assertion) to preserve meaning."
+        )
 
     @field_validator("action_type")
     @classmethod
@@ -349,14 +444,27 @@ class AITestPlan(BaseModel):
 _PLAN_SYSTEM_PROMPT = """You are an expert QA architect generating a complete, single-response structured test plan for Playwright and end-to-end verification.
 
 CRITICAL RULES:
-1. Cover EVERY testing scenario requested by the user inside THIS SINGLE JSON response. Never drop scenarios or collapse 40-50 scenarios into 3 generic steps.
+1. Cover EVERY testing scenario (positive, negative, boundary, edge cases) requested by the user inside THIS SINGLE JSON response. Never drop scenarios or collapse multiple scenarios into a single `TC-001` entry.
 2. Produce:
-   - `test_cases`: Complete structured test case definitions with unique IDs (`TC-001`, `TC-002`, ...), `name`, `description`, `category`, `priority` (`critical|high|medium|low`), `test_type` (`UI|API|authentication|security|database`), `preconditions`, numbered `steps`, `expected_result`, `selectors`, and `execution_metadata`.
-   - `steps`: Complete sequential Playwright-executable steps covering the journeys (`navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `assert_text`, `assert_visible`, `assert_url`, `wait`, `screenshot`, `hover`), linking `test_case_id` where relevant.
-3. Keep descriptions crisp and concise so large 40-50 scenario suites easily fit within output token limits.
-4. Prefer stable selectors (`[data-testid="..."]`, `#id`, ARIA role/label/placeholder) over brittle CSS paths.
+   - `test_cases`: ONE distinct entry per requested scenario with sequential unique IDs (`TC-001`, `TC-002`, ...), `name`, `description`, `category`, `priority` (`critical|high|medium|low`), `test_type` (`UI|API|authentication|security|database`), `preconditions`, numbered `steps`, `expected_result`, `selectors`, and `execution_metadata`. Set `total_test_cases` to match `len(test_cases)`.
+   - `steps`: Complete sequential Playwright-executable steps across ALL `test_cases`, linking every step's `test_case_id` to its corresponding `TC-00X` entry.
+   - CRITICAL STEP SCHEMA: EVERY step object in `steps` MUST contain a non-empty `"title"` AND ALL 11 required properties (`order`, `title`, `test_case_id`, `description`, `action_type`, `selector`, `value`, `assertion`, `timeout_ms`, `retry_count`, `is_sensitive`) in the exact same object structure — NEVER omit `"title"` or any property, even on large 100+ step plans.
+   - CRITICAL: `steps[].action_type` MUST be strictly one of these 12 exact strings: `navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `assert_text`, `assert_visible`, `assert_url`, `wait`, `screenshot`, `hover`. Never invent other values (such as `assert_not_visible`, `press`, `clear`, or `submit`).
+3. Optimize JSON compactness without omitting fields or dropping coverage: keep string values concise (<= 15 words), set `steps[].description` to `null` only explicitly as `"description": null` when `title` is self-explanatory, and use `[]` when no preconditions or selectors apply.
+4. Selector priority (CRITICAL — NEVER invent or guess `data-testid` values):
+   - Prefer selectors strictly in this order:
+     (1) Explicit `data-testid` attributes confirmed in the provided DOM inventory (`[data-testid="..."]`);
+     (2) Accessible roles and names (`role=link[name="..."]`, `role=button[name="..."]`, `role=textbox[name="..."]`);
+     (3) Labels and placeholders (`[aria-label="..."]`, `[placeholder="..."]`);
+     (4) Stable `#id` attributes;
+     (5) Grounded CSS selectors (`a[href^="/category/"]`, `input[type="search"]`).
+   - NEVER fabricate unverified `data-testid` selectors like `[data-testid='category-link-1']` or `[data-testid='search-input']` when they are absent from the DOM inventory.
+   - Prefer unique selectors matching a single element; if a DOM inventory entry shows `matches > 1` (e.g. product cards), append ` >> nth=0` (`[data-testid="product-card"] >> nth=0`) or target a unique container.
+   - For `<select>` steps (`action_type: "select"`), ALWAYS use an exact enabled option `value` (NOT the human `label`) listed under `FORM <select> CONTROLS`, and include a meaningful follow-up assertion (e.g., `assert_url` matching the updated sort/filter query param or asserting updated sorted product order/visibility).
+   - For `assert_url`, `steps[].assertion` MUST be an exact URL path/regex substring (e.g. `"/category/electronics"`, `"/products"`, `"http://localhost:5175/"`), NEVER English prose like `"url contains ..."` or `"url is correct"`.
+   - Make independent scenarios self-contained (`navigate` to the target URL or route at the start of a scenario when needed).
 5. Set `"is_sensitive": true` for passwords or payment fields.
-6. Return ONLY valid raw JSON matching the schema — no markdown fences or extra prose."""
+6. Return ONLY one complete, valid raw JSON object with no incomplete objects, no trailing JSON, no markdown fences, and no extra prose."""
 
 _PLAN_USER_TEMPLATE = """Target URL: {target_url}
 Framework: {framework}
@@ -367,10 +475,10 @@ User requirements:
 Additional context:
 {context}
 
-Return a single JSON object matching this exact schema:
+Return a single JSON object matching this exact schema (populate one item in `test_cases` per requirement above and set `total_test_cases` to the exact count):
 {{
   "name": "descriptive test plan title",
-  "total_test_cases": 1,
+  "total_test_cases": 2,
   "test_cases": [
     {{
       "id": "TC-001",
@@ -389,13 +497,13 @@ Return a single JSON object matching this exact schema:
   "steps": [
     {{
       "order": 1,
+      "title": "Fill customer email input",
       "test_case_id": "TC-001",
-      "title": "short step title",
-      "description": "concise action detail",
-      "action_type": "navigate|click|fill|assert_text|assert_visible|assert_url|wait|screenshot|hover|select|check|uncheck",
-      "selector": "CSS or data-testid selector or null",
-      "value": "value to fill/select/navigate or null",
-      "assertion": "expected text or URL regex or null",
+      "description": "Enter valid customer email on login form",
+      "action_type": "fill",
+      "selector": "[data-testid='login-email']",
+      "value": "customer@example.com",
+      "assertion": null,
       "timeout_ms": 30000,
       "retry_count": 2,
       "is_sensitive": false
@@ -444,6 +552,44 @@ def _is_quota_error(exc: Exception) -> bool:
     )
 
 
+def _is_daily_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in (
+            "generaterequestsperday",
+            "requestsperday",
+            "perday",
+            "per day",
+            "daily",
+        )
+    )
+
+
+def _is_service_unavailable_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    cls_name = type(exc).__name__.lower()
+    return (
+        "serviceunavailable" in cls_name
+        or "503" in msg
+        or "high demand" in msg
+        or "currently unavailable" in msg
+    )
+
+
+def _is_timeout_error(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    msg = str(exc).lower()
+    cls_name = type(exc).__name__.lower()
+    return (
+        "deadlineexceeded" in cls_name
+        or "deadline" in msg
+        or "504" in msg
+        or "timed out" in msg
+    )
+
+
 def _is_auth_or_model_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     cls_name = type(exc).__name__.lower()
@@ -483,6 +629,450 @@ def _normalize_model_name(model_name: Optional[str]) -> str:
     return chosen
 
 
+_GROQ_STRICT_SCHEMA_MODELS = {
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "moonshotai/kimi-k2-instruct",
+    "moonshotai/kimi-k2-instruct-0905",
+}
+
+_GROQ_TEST_PLAN_JSON_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "total_test_cases": {"type": "integer"},
+        "test_cases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "category": {"type": "string"},
+                    "priority": {
+                        "type": "string",
+                        "description": "critical | high | medium | low",
+                    },
+                    "test_type": {
+                        "type": "string",
+                        "description": "UI | API | authentication | security | database",
+                    },
+                    "preconditions": {"type": "array", "items": {"type": "string"}},
+                    "steps": {"type": "array", "items": {"type": "string"}},
+                    "expected_result": {"type": "string"},
+                    "selectors": {"type": "array", "items": {"type": "string"}},
+                    "execution_metadata": {
+                        "type": "object",
+                        "properties": {
+                            "estimated_duration_s": {"type": ["integer", "null"]},
+                            "requires_auth": {"type": ["boolean", "null"]},
+                        },
+                        "required": ["estimated_duration_s", "requires_auth"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": [
+                    "id",
+                    "name",
+                    "description",
+                    "category",
+                    "priority",
+                    "test_type",
+                    "preconditions",
+                    "steps",
+                    "expected_result",
+                    "selectors",
+                    "execution_metadata",
+                ],
+                "additionalProperties": False,
+            },
+        },
+        "steps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "order": {"type": "integer"},
+                    "title": {
+                        "type": "string",
+                        "description": "Mandatory concise non-empty title required on every step",
+                    },
+                    "test_case_id": {"type": ["string", "null"]},
+                    "description": {"type": ["string", "null"]},
+                    "action_type": {
+                        "type": "string",
+                        "description": "Strictly one of: navigate, click, fill, select, check, uncheck, assert_text, assert_visible, assert_url, wait, screenshot, hover",
+                    },
+                    "selector": {"type": ["string", "null"]},
+                    "value": {"type": ["string", "null"]},
+                    "assertion": {"type": ["string", "null"]},
+                    "timeout_ms": {"type": "integer"},
+                    "retry_count": {"type": "integer"},
+                    "is_sensitive": {"type": "boolean"},
+                },
+                "required": [
+                    "order",
+                    "title",
+                    "test_case_id",
+                    "description",
+                    "action_type",
+                    "selector",
+                    "value",
+                    "assertion",
+                    "timeout_ms",
+                    "retry_count",
+                    "is_sensitive",
+                ],
+                "additionalProperties": False,
+            },
+        },
+        "assumptions": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "execution_metadata": {
+            "type": "object",
+            "properties": {
+                "coverage_areas": {"type": "array", "items": {"type": "string"}},
+                "parallelizable": {"type": "boolean"},
+            },
+            "required": ["coverage_areas", "parallelizable"],
+            "additionalProperties": False,
+        },
+    },
+    "required": [
+        "name",
+        "total_test_cases",
+        "test_cases",
+        "steps",
+        "assumptions",
+        "warnings",
+        "execution_metadata",
+    ],
+    "additionalProperties": False,
+}
+
+_GROQ_SELECTOR_SUGGESTIONS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "suggestions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "selector": {"type": "string"},
+                    "strategy": {
+                        "type": "string",
+                        "enum": ["role", "label", "text", "attribute", "css"],
+                    },
+                    "confidence": {"type": "number"},
+                    "reasoning": {"type": "string"},
+                },
+                "required": ["selector", "strategy", "confidence", "reasoning"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["suggestions"],
+    "additionalProperties": False,
+}
+
+
+def _groq_supports_strict_json_schema(model_name: str) -> bool:
+    return (model_name or "").strip().lower() in _GROQ_STRICT_SCHEMA_MODELS
+
+
+def _extract_groq_error_message(response: httpx.Response) -> str:
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            err = payload.get("error")
+            if isinstance(err, dict):
+                failed_gen = err.get("failed_generation")
+                if failed_gen:
+                    failed_str = str(failed_gen)
+                    log.warning(
+                        "ai_service.groq_failed_generation",
+                        status_code=response.status_code,
+                        failed_generation_chars=len(failed_str),
+                        failed_generation_tail=failed_str[-500:],
+                    )
+                return str(err.get("message") or err.get("code") or payload)
+            if err:
+                return str(err)
+            if payload.get("detail"):
+                return str(payload["detail"])
+    except Exception:
+        pass
+    return (response.text or f"HTTP {response.status_code}").strip()[:500]
+
+
+def _extract_groq_retry_after(response: httpx.Response, error_text: str) -> Optional[int]:
+    header_val = response.headers.get("Retry-After")
+    if header_val:
+        try:
+            return max(1, int(math.ceil(float(header_val.strip()))))
+        except ValueError:
+            pass
+    return _extract_retry_delay_seconds(Exception(error_text))
+
+
+# ---------------------------------------------------------------------------
+# Direct single-call Groq client (OpenAI-compatible Chat Completions)
+# ---------------------------------------------------------------------------
+
+async def _execute_groq_generation(
+    model_name: str,
+    prompt: str,
+    system_prompt: str,
+    *,
+    json_mode: bool = True,
+    response_schema: Optional[Dict[str, Any]] = None,
+    schema_name: str = "testsphere_output",
+) -> str:
+    """
+    Execute a single outbound Groq Chat Completions request via `httpx`.
+    Uses strict JSON Schema (`response_format.type="json_schema", strict=True`)
+    when supported by the configured Groq model, otherwise `json_object`.
+    """
+    api_key = (settings.GROQ_API_KEY or "").strip()
+    if not api_key:
+        raise AIConfigurationError(
+            "GROQ_API_KEY is not configured. Please set GROQ_API_KEY in backend/.env."
+        )
+
+    base_url = (settings.GROQ_BASE_URL or "https://api.groq.com/openai/v1").strip().rstrip("/")
+    endpoint = f"{base_url}/chat/completions"
+    timeout_seconds = max(1, int(getattr(settings, "GROQ_TIMEOUT_SECONDS", 120) or 120))
+
+    payload: Dict[str, Any] = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+        "max_completion_tokens": 65536,
+    }
+
+    if json_mode:
+        if response_schema is not None and _groq_supports_strict_json_schema(model_name):
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name,
+                    "strict": True,
+                    "schema": response_schema,
+                },
+            }
+        else:
+            payload["response_format"] = {"type": "json_object"}
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    _metrics.outbound_requests += 1
+    _metrics.last_provider = "groq"
+    _metrics.last_model = model_name
+
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        response = await client.post(endpoint, headers=headers, json=payload)
+
+    if response.status_code in (401, 403):
+        err_msg = _extract_groq_error_message(response)
+        raise AIAuthenticationError(
+            f"Groq authentication failed (HTTP {response.status_code}) for model '{model_name}': {err_msg}. "
+            "Check GROQ_API_KEY in backend/.env."
+        )
+
+    if response.status_code == 429:
+        err_msg = _extract_groq_error_message(response)
+        fake_exc = Exception(err_msg)
+        retry_after = _extract_groq_retry_after(response, err_msg)
+        daily_quota = _is_daily_quota_error(fake_exc)
+        if daily_quota:
+            wait_hint = (
+                f" Daily request limit reached. Please wait ~{retry_after} seconds or retry after your daily quota resets."
+                if retry_after
+                else " Daily request limit reached. Please retry after your daily Groq quota resets."
+            )
+            raise AIQuotaExceededError(
+                f"Groq daily quota exceeded (HTTP 429) for model '{model_name}'.{wait_hint}",
+                retry_after_seconds=retry_after,
+                is_daily_quota=True,
+            )
+        wait_hint = (
+            f" Please wait ~{retry_after} seconds before trying again."
+            if retry_after
+            else " Please wait before submitting another generation request."
+        )
+        raise AIQuotaExceededError(
+            f"Groq rate limit exceeded (HTTP 429) for model '{model_name}'.{wait_hint}",
+            retry_after_seconds=retry_after,
+            is_daily_quota=False,
+        )
+
+    if response.status_code == 503:
+        err_msg = _extract_groq_error_message(response)
+        raise AIServiceUnavailableError(
+            f"Groq service temporarily unavailable (HTTP 503) for model '{model_name}': {err_msg}. "
+            "Please try again shortly."
+        )
+
+    if response.status_code in (408, 504):
+        err_msg = _extract_groq_error_message(response)
+        raise AITimeoutError(
+            f"Groq gateway timed out (HTTP {response.status_code}) for model '{model_name}': {err_msg}. "
+            "Try narrowing your prompt or increasing GROQ_TIMEOUT_SECONDS."
+        )
+
+    if response.status_code == 404:
+        err_msg = _extract_groq_error_message(response)
+        raise AIConfigurationError(
+            f"Groq model '{model_name}' not found (HTTP 404): {err_msg}. Check GROQ_MODEL in backend/.env."
+        )
+
+    if response.status_code == 400:
+        err_msg = _extract_groq_error_message(response)
+        if "json_validate_failed" in err_msg.lower() or "schema" in err_msg.lower():
+            raise AIResponseFormatError(
+                f"Groq ({model_name}) failed JSON schema generation (HTTP 400): {err_msg}"
+            )
+        raise AIConfigurationError(
+            f"Groq rejected the request (HTTP 400) for model '{model_name}': {err_msg}"
+        )
+
+    if not response.is_success:
+        err_msg = _extract_groq_error_message(response)
+        raise AIConnectivityError(
+            f"Groq API request failed (HTTP {response.status_code}) for model '{model_name}': {err_msg}"
+        )
+
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise AIResponseFormatError(
+            f"Groq ({model_name}) returned non-JSON HTTP response: {exc}"
+        ) from exc
+
+    choices = body.get("choices") or []
+    if not choices or not isinstance(choices, list):
+        raise AIResponseFormatError(
+            f"Groq ({model_name}) returned an empty choices list."
+        )
+
+    choice = choices[0] or {}
+    finish_reason = str(choice.get("finish_reason") or "").strip().lower()
+    if finish_reason == "length":
+        raise AIResponseFormatError(
+            f"Groq ({model_name}) output exceeded max_completion_tokens limit before completing the JSON test plan. "
+            "Split very large requirements into smaller batches rather than generating truncated plans."
+        )
+
+    message = choice.get("message") or {}
+    content = message.get("content")
+    if content is None or not str(content).strip():
+        raise AIResponseFormatError(
+            f"Groq ({model_name}) returned empty message content."
+        )
+    return str(content)
+
+
+async def _invoke_groq(
+    prompt: str,
+    system_prompt: str,
+    *,
+    json_mode: bool = True,
+    response_schema: Optional[Dict[str, Any]] = None,
+    schema_name: str = "testsphere_output",
+) -> tuple[str, str]:
+    """
+    Invoke the configured Groq model with strictly ONE outbound Chat Completions request.
+    Never retries failed requests or switches providers/models.
+    Returns (response_text, model_used).
+    """
+    if not (settings.GROQ_API_KEY or "").strip():
+        raise AIConfigurationError(
+            "GROQ_API_KEY is not configured. Please set GROQ_API_KEY in backend/.env."
+        )
+
+    model_name = (settings.GROQ_MODEL or "openai/gpt-oss-120b").strip()
+    t0 = time.monotonic()
+    log.info("ai_service.request_started", provider="groq", model=model_name)
+
+    try:
+        raw = await _execute_groq_generation(
+            model_name=model_name,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            json_mode=json_mode,
+            response_schema=response_schema,
+            schema_name=schema_name,
+        )
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        _metrics.last_elapsed_ms = elapsed_ms
+        log.info(
+            "ai_service.request_succeeded",
+            provider="groq",
+            model=model_name,
+            elapsed_ms=elapsed_ms,
+            response_chars=len(raw),
+            outbound_requests=_metrics.outbound_requests,
+        )
+        return raw, model_name
+    except (
+        AIConfigurationError,
+        AIQuotaExceededError,
+        AIServiceUnavailableError,
+        AITimeoutError,
+        AIResponseFormatError,
+        AIConnectivityError,
+    ) as exc:
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        _metrics.last_elapsed_ms = elapsed_ms
+        log.error(
+            "ai_service.api_error",
+            provider="groq",
+            model=model_name,
+            elapsed_ms=elapsed_ms,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise
+    except (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException) as exc:
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        _metrics.last_elapsed_ms = elapsed_ms
+        log.error(
+            "ai_service.api_error",
+            provider="groq",
+            model=model_name,
+            elapsed_ms=elapsed_ms,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise AITimeoutError(
+            f"Groq request timed out (HTTP 504) for model '{model_name}' after {elapsed_ms}ms. "
+            "Try shortening your prompt or increasing GROQ_TIMEOUT_SECONDS."
+        ) from exc
+    except Exception as exc:
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        _metrics.last_elapsed_ms = elapsed_ms
+        log.error(
+            "ai_service.api_error",
+            provider="groq",
+            model=model_name,
+            elapsed_ms=elapsed_ms,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise AIConnectivityError(
+            f"Groq API request failed ({type(exc).__name__}): {exc}"
+        ) from exc
+
+
 # ---------------------------------------------------------------------------
 # Direct single-call Gemini client (zero hidden retry amplification)
 # ---------------------------------------------------------------------------
@@ -514,11 +1104,13 @@ async def _execute_gemini_generation(
     )
 
     _metrics.outbound_requests += 1
+    _metrics.last_provider = "gemini"
     _metrics.last_model = model_name
 
+    timeout_seconds = max(1, int(getattr(settings, "GEMINI_TIMEOUT_SECONDS", 120) or 120))
     response = await model.generate_content_async(
         prompt,
-        request_options={"retry": None, "timeout": 120},
+        request_options={"retry": None, "timeout": timeout_seconds},
     )
 
     # Detect output token truncation explicitly instead of silently parsing partial JSON
@@ -552,14 +1144,14 @@ async def _invoke_gemini(
     Never probes multiple fallback models or retries 429 quota errors automatically.
     Returns (response_text, model_used).
     """
-    if not settings.AI_AVAILABLE:
+    if not (settings.GOOGLE_API_KEY or "").strip():
         raise AIConfigurationError(
             "GOOGLE_API_KEY is not configured. Please set GOOGLE_API_KEY in backend/.env."
         )
 
     model_name = _normalize_model_name(settings.GEMINI_MODEL)
     t0 = time.monotonic()
-    log.info("ai_service.request_started", model=model_name)
+    log.info("ai_service.request_started", provider="gemini", model=model_name)
 
     try:
         raw = await _execute_gemini_generation(
@@ -572,6 +1164,7 @@ async def _invoke_gemini(
         _metrics.last_elapsed_ms = elapsed_ms
         log.info(
             "ai_service.request_succeeded",
+            provider="gemini",
             model=model_name,
             elapsed_ms=elapsed_ms,
             response_chars=len(raw),
@@ -585,6 +1178,7 @@ async def _invoke_gemini(
         _metrics.last_elapsed_ms = elapsed_ms
         log.error(
             "ai_service.api_error",
+            provider="gemini",
             model=model_name,
             elapsed_ms=elapsed_ms,
             error_type=type(exc).__name__,
@@ -592,6 +1186,18 @@ async def _invoke_gemini(
         )
         if _is_quota_error(exc):
             retry_after = _extract_retry_delay_seconds(exc)
+            daily_quota = _is_daily_quota_error(exc)
+            if daily_quota:
+                wait_hint = (
+                    f" Daily free-tier request limit reached. Please wait ~{retry_after} seconds or retry after your daily quota resets."
+                    if retry_after
+                    else " Daily free-tier request limit reached. Please retry after your daily Gemini quota resets or reduce request frequency."
+                )
+                raise AIQuotaExceededError(
+                    f"Gemini daily quota exceeded (HTTP 429) for model '{model_name}'.{wait_hint}",
+                    retry_after_seconds=retry_after,
+                    is_daily_quota=True,
+                ) from exc
             wait_hint = (
                 f" Please wait ~{retry_after} seconds before trying again."
                 if retry_after
@@ -600,9 +1206,20 @@ async def _invoke_gemini(
             raise AIQuotaExceededError(
                 f"Gemini quota exceeded (HTTP 429) for model '{model_name}'.{wait_hint}",
                 retry_after_seconds=retry_after,
+                is_daily_quota=False,
+            ) from exc
+        if _is_service_unavailable_error(exc):
+            raise AIServiceUnavailableError(
+                f"Google Gemini service temporarily unavailable (HTTP 503) for model '{model_name}'. "
+                "Upstream servers are experiencing high demand — please try again shortly."
+            ) from exc
+        if _is_timeout_error(exc):
+            raise AITimeoutError(
+                f"Google Gemini request timed out (HTTP 504) for model '{model_name}' after {elapsed_ms}ms. "
+                "Try shortening your prompt or increasing GEMINI_TIMEOUT_SECONDS."
             ) from exc
         if _is_auth_or_model_error(exc):
-            raise AIConfigurationError(
+            raise AIAuthenticationError(
                 f"Gemini configuration or model error for '{model_name}' ({type(exc).__name__}): {exc}"
             ) from exc
         raise AIConnectivityError(
@@ -610,15 +1227,56 @@ async def _invoke_gemini(
         ) from exc
 
 
+async def _invoke_ai(
+    prompt: str,
+    system_prompt: str,
+    *,
+    json_mode: bool = True,
+    response_schema: Optional[Dict[str, Any]] = None,
+    schema_name: str = "testsphere_output",
+) -> tuple[str, str, str]:
+    """
+    Dispatch exactly ONE outbound AI generation request to the configured AI_PROVIDER
+    ('groq' by default, or 'gemini' when manually selected). Never switches providers automatically.
+    Returns (response_text, model_used, provider_used).
+    """
+    provider = settings.ACTIVE_AI_PROVIDER
+    if provider == "groq":
+        raw, model_used = await _invoke_groq(
+            prompt,
+            system_prompt=system_prompt,
+            json_mode=json_mode,
+            response_schema=response_schema,
+            schema_name=schema_name,
+        )
+        return raw, model_used, "groq"
+    if provider == "gemini":
+        if json_mode:
+            raw, model_used = await _invoke_gemini(prompt, system_prompt=system_prompt)
+        else:
+            raw, model_used = await _invoke_gemini(prompt, system_prompt=system_prompt, json_mode=False)
+        return raw, model_used, "gemini"
+    raise AIConfigurationError(
+        f"Unsupported AI_PROVIDER '{settings.AI_PROVIDER}'. Valid providers are 'groq' and 'gemini'."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Emergency demo fallback (ONLY when DEMO_MODE=true)
 # ---------------------------------------------------------------------------
 
-def _demo_plan(requirements: str, target_url: str, reason: Optional[str] = None) -> AITestPlan:
+def _demo_plan(
+    requirements: str,
+    target_url: str,
+    reason: Optional[str] = None,
+    provider: Optional[str] = None,
+) -> AITestPlan:
     """Return an explicitly labeled emergency demo smoke-test plan (only when DEMO_MODE=true)."""
     url = (target_url or "").strip()
     nav_url = url if url else "http://localhost:3000"
-    reason_note = reason or "DEMO_MODE is enabled or GOOGLE_API_KEY is not configured."
+    active_provider = (provider or settings.ACTIVE_AI_PROVIDER or "groq").strip().lower()
+    key_var = "GOOGLE_API_KEY" if active_provider == "gemini" else "GROQ_API_KEY"
+    reason_note = reason or f"DEMO_MODE is enabled or {key_var} is not configured."
     return AITestPlan(
         name=f"[DEMO FALLBACK] Smoke test for {url or 'application'}",
         total_test_cases=1,
@@ -671,15 +1329,15 @@ def _demo_plan(requirements: str, target_url: str, reason: Optional[str] = None)
         ],
         warnings=[
             "This is a generic 3-step emergency fallback smoke test, NOT an AI-generated test plan for your requirements.",
-            "Ensure GOOGLE_API_KEY is valid and DEMO_MODE=false to generate dynamic Gemini test plans.",
+            f"Ensure {key_var} is valid and DEMO_MODE=false to generate dynamic AI test plans.",
         ],
-        execution_metadata={"is_fallback": True, "api_calls_made": 0},
+        execution_metadata={"is_fallback": True, "api_calls_made": 0, "provider_used": "demo_fallback"},
         is_fallback=True,
     )
 
 
 # ---------------------------------------------------------------------------
-# Main test plan synthesis entrypoint (1 Gemini request total)
+# Main test plan synthesis entrypoint (1 outbound AI request total)
 # ---------------------------------------------------------------------------
 
 async def generate_test_plan(
@@ -689,21 +1347,30 @@ async def generate_test_plan(
     context: Optional[str] = None,
     plan_name: Optional[str] = None,
 ) -> AITestPlan:
-    """Generate a complete AI test plan from requirements in ONE Gemini API request."""
+    """Generate a complete AI test plan from requirements in ONE outbound AI API request."""
+    provider = settings.ACTIVE_AI_PROVIDER
+    if provider not in ("groq", "gemini"):
+        raise AIConfigurationError(
+            f"Unsupported AI_PROVIDER '{settings.AI_PROVIDER}'. Valid providers are 'groq' and 'gemini'."
+        )
+
     if not settings.AI_AVAILABLE:
-        log.warning("ai_service.missing_api_key", demo_mode=settings.DEMO_MODE)
+        key_var = "GOOGLE_API_KEY" if provider == "gemini" else "GROQ_API_KEY"
+        provider_label = "Google Gemini" if provider == "gemini" else "Groq"
+        log.warning("ai_service.missing_api_key", provider=provider, demo_mode=settings.DEMO_MODE)
         if settings.DEMO_MODE:
             plan = _demo_plan(
                 requirements,
                 target_url or "",
-                reason="GOOGLE_API_KEY is not configured (DEMO_MODE=true).",
+                reason=f"{key_var} is not configured (DEMO_MODE=true).",
+                provider=provider,
             )
             if plan_name:
                 plan.name = f"[DEMO FALLBACK] {plan_name}"
             return plan
         raise AIConfigurationError(
-            "Google Gemini API key (GOOGLE_API_KEY) is not configured. "
-            "Set GOOGLE_API_KEY in backend/.env to generate AI test plans."
+            f"{provider_label} API key ({key_var}) is not configured. "
+            f"Set {key_var} in backend/.env to generate AI test plans."
         )
 
     prompt = _PLAN_USER_TEMPLATE.format(
@@ -714,13 +1381,19 @@ async def generate_test_plan(
     )
 
     try:
-        raw, model_used = await _invoke_gemini(prompt, system_prompt=_PLAN_SYSTEM_PROMPT)
-    except AIQuotaExceededError:
+        raw, model_used, provider_used = await _invoke_ai(
+            prompt,
+            system_prompt=_PLAN_SYSTEM_PROMPT,
+            json_mode=True,
+            response_schema=_GROQ_TEST_PLAN_JSON_SCHEMA,
+            schema_name="testsphere_test_plan",
+        )
+    except (AIConfigurationError, AIQuotaExceededError):
         raise
     except AIConnectivityError as exc:
         if settings.DEMO_MODE:
-            log.warning("ai_service.connectivity_failed_demo_fallback", error=str(exc))
-            plan = _demo_plan(requirements, target_url or "", reason=str(exc))
+            log.warning("ai_service.connectivity_failed_demo_fallback", provider=provider, error=str(exc))
+            plan = _demo_plan(requirements, target_url or "", reason=str(exc), provider=provider)
             if plan_name:
                 plan.name = f"[DEMO FALLBACK] {plan_name}"
             return plan
@@ -735,22 +1408,40 @@ async def generate_test_plan(
             try:
                 data = json.loads(obj_match.group(0))
             except json.JSONDecodeError:
-                log.error("ai_service.json_parse_error", model=model_used, error=str(exc), raw_preview=raw[:500])
+                log.error(
+                    "ai_service.json_parse_error",
+                    provider=provider_used,
+                    model=model_used,
+                    error=str(exc),
+                    raw_preview=raw[:500],
+                )
                 raise AIResponseFormatError(
-                    f"Gemini ({model_used}) returned invalid JSON: {exc}"
+                    f"{provider_used.title()} ({model_used}) returned invalid JSON: {exc}"
                 ) from exc
         else:
-            log.error("ai_service.json_parse_error", model=model_used, error=str(exc), raw_preview=raw[:500])
+            log.error(
+                "ai_service.json_parse_error",
+                provider=provider_used,
+                model=model_used,
+                error=str(exc),
+                raw_preview=raw[:500],
+            )
             raise AIResponseFormatError(
-                f"Gemini ({model_used}) returned non-JSON output: {exc}"
+                f"{provider_used.title()} ({model_used}) returned non-JSON output: {exc}"
             ) from exc
 
     try:
         plan = AITestPlan.model_validate(data)
     except ValidationError as exc:
-        log.error("ai_service.schema_validation_error", model=model_used, error=str(exc), data_preview=str(data)[:500])
+        log.error(
+            "ai_service.schema_validation_error",
+            provider=provider_used,
+            model=model_used,
+            error=str(exc),
+            data_preview=str(data)[:500],
+        )
         raise AIResponseFormatError(
-            f"Gemini ({model_used}) response did not match test plan schema: {exc}"
+            f"{provider_used.title()} ({model_used}) response did not match test plan schema: {exc}"
         ) from exc
 
     plan.is_fallback = False
@@ -759,6 +1450,7 @@ async def generate_test_plan(
 
     plan.execution_metadata = {
         **(plan.execution_metadata or {}),
+        "provider_used": provider_used,
         "model_used": model_used,
         "api_calls_made": 1,
         "total_test_cases": plan.total_test_cases,
@@ -768,6 +1460,7 @@ async def generate_test_plan(
 
     log.info(
         "ai_service.plan_generated",
+        provider=provider_used,
         model=model_used,
         plan_name=plan.name,
         test_cases=plan.total_test_cases,
@@ -785,7 +1478,8 @@ async def explain_failure(
 ) -> str:
     """Generate a human-readable root-cause explanation for a step failure (on demand only)."""
     if not settings.AI_AVAILABLE:
-        return f"Step '{step_title}' failed with: {error_message}. Configure GOOGLE_API_KEY for AI-powered root-cause analysis."
+        key_var = "GOOGLE_API_KEY" if settings.ACTIVE_AI_PROVIDER == "gemini" else "GROQ_API_KEY"
+        return f"Step '{step_title}' failed with: {error_message}. Configure {key_var} for AI-powered root-cause analysis."
 
     prompt = f"""A Playwright test step failed. Provide a concise (2-3 sentence) root-cause explanation and prioritised fix suggestions.
 
@@ -799,7 +1493,7 @@ Classify the failure as one of: LOCATOR_FAILURE | ASSERTION_FAILURE | NETWORK_ER
 Then explain the most likely cause and suggest 1-3 specific fixes."""
 
     try:
-        response, _ = await _invoke_gemini(prompt, system_prompt=_EXPLAIN_SYSTEM_PROMPT, json_mode=False)
+        response, _, _ = await _invoke_ai(prompt, system_prompt=_EXPLAIN_SYSTEM_PROMPT, json_mode=False)
         return response
     except Exception as exc:
         log.warning("ai_service.explain_failure_error", error=str(exc))
@@ -823,16 +1517,28 @@ Action type: {action_type}
 DOM context (snippet):
 {dom_context[:3000]}
 
-Return JSON array:
-[
-  {{"selector": "...", "strategy": "role|label|text|attribute|css", "confidence": 0.9, "reasoning": "..."}}
-]
-Return ONLY the JSON array."""
+Return JSON object:
+{{
+  "suggestions": [
+    {{"selector": "...", "strategy": "role|label|text|attribute|css", "confidence": 0.9, "reasoning": "..."}}
+  ]
+}}
+Return ONLY valid JSON."""
 
     try:
-        raw, _ = await _invoke_gemini(prompt, system_prompt=_SELECTOR_SYSTEM_PROMPT, json_mode=True)
+        raw, _, _ = await _invoke_ai(
+            prompt,
+            system_prompt=_SELECTOR_SYSTEM_PROMPT,
+            json_mode=True,
+            response_schema=_GROQ_SELECTOR_SUGGESTIONS_SCHEMA,
+            schema_name="testsphere_selector_suggestions",
+        )
         cleaned = _clean_json_text(raw)
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            suggestions = parsed.get("suggestions", [])
+            return suggestions if isinstance(suggestions, list) else []
+        return parsed if isinstance(parsed, list) else []
     except Exception as exc:
         log.warning("ai_service.selector_suggestion_error", error=str(exc))
         return []

@@ -18,24 +18,61 @@ class ApiError extends Error {
 }
 
 async function request(path, options = {}) {
+  const { timeoutMs, ...fetchOptions } = options;
   const token = localStorage.getItem('ts_token');
   const headers = {
-    ...(options.body && !(options.body instanceof FormData)
+    ...(fetchOptions.body && !(fetchOptions.body instanceof FormData)
       ? { 'Content-Type': 'application/json' }
       : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
+    ...fetchOptions.headers,
   };
 
-  const response = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers,
-    body: options.body instanceof FormData
-      ? options.body
-      : options.body
-      ? JSON.stringify(options.body)
-      : undefined,
-  });
+  let controller;
+  let timerId;
+  let timedOut = false;
+  let signal = fetchOptions.signal;
+
+  if (timeoutMs && timeoutMs > 0) {
+    controller = new AbortController();
+    if (fetchOptions.signal) {
+      if (fetchOptions.signal.aborted) {
+        controller.abort();
+      } else {
+        fetchOptions.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+    }
+    signal = controller.signal;
+    timerId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
+  let response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...fetchOptions,
+      headers,
+      signal,
+      body: fetchOptions.body instanceof FormData
+        ? fetchOptions.body
+        : fetchOptions.body
+        ? JSON.stringify(fetchOptions.body)
+        : undefined,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError' && timedOut) {
+      throw new ApiError(
+        'Test plan generation timed out on the client (HTTP 504). Try narrowing your requirements or retrying shortly.',
+        504,
+        null
+      );
+    }
+    throw err;
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
 
   if (response.status === 204) return null;
   let data;
@@ -118,7 +155,7 @@ export const uploadsApi = {
 export const plansApi = {
   listForProject: (projectId) => get(`/api/test-plans/project/${projectId}`),
   create:         (data)      => post('/api/test-plans', data),
-  generate:       (data)      => post('/api/test-plans/generate', data),
+  generate:       (data)      => post('/api/test-plans/generate', data, { timeoutMs: 130000 }),
   get:            (id)        => get(`/api/test-plans/${id}`),
   approve:        (id)        => patch(`/api/test-plans/${id}/approve`),
   updateStep:     (planId, stepId, data) => patch(`/api/test-plans/${planId}/steps/${stepId}`, data),

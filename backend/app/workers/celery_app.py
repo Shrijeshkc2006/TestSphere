@@ -9,6 +9,9 @@ celery_app = Celery(
     include=["app.workers.tasks"],
 )
 
+_base_timeout = max(30, settings.TEST_TIMEOUT_SECONDS)
+_max_suite_timeout = max(_base_timeout, 600)
+
 celery_app.conf.update(
     task_serializer="json",
     result_serializer="json",
@@ -18,7 +21,7 @@ celery_app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,  # one task per worker — prevents resource exhaustion
-    task_soft_time_limit=settings.TEST_TIMEOUT_SECONDS + 30,
-    task_time_limit=settings.TEST_TIMEOUT_SECONDS + 60,
+    task_soft_time_limit=_max_suite_timeout + 60,
+    task_time_limit=_max_suite_timeout + 120,
     result_expires=3600,
 )

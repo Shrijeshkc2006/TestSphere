@@ -10,6 +10,7 @@ from app.models import User, Project, TestRun, StepResult, RunStatus
 from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, DashboardStats, TestRunOut
 from app.auth import get_current_user
 from app.services.url_validator import validate_url
+from app.services.result_mapper import reconcile_expired_run
 
 router = APIRouter()
 
@@ -48,6 +49,8 @@ async def dashboard(
         .order_by(desc(TestRun.created_at))
     )
     runs = runs_result.scalars().all()
+    for run in runs:
+        reconcile_expired_run(run)
 
     total_runs = len(runs)
     total_passed = sum(1 for r in runs if r.status == RunStatus.PASSED)

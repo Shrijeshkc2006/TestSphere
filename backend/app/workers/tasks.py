@@ -11,6 +11,10 @@ Main task: run_test_plan
 """
 import asyncio
 import json
+import time
+from pathlib import Path
+from app.services.playwright_process import playwright_process
+from app.services.result_mapper import finalize_interrupted_run, map_playwright_results, read_step_journal
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -50,7 +54,7 @@ async def _broadcast(run_id: str, event: dict):
     """Publish a run status event to Redis for WebSocket consumers."""
     try:
         import redis.asyncio as aioredis
-        r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        r = aioredis.from_url(settings.REDIS_URL, decode_responses=True, socket_connect_timeout=1, socket_timeout=1)
         await r.publish(f"run:{run_id}", json.dumps(event, default=str))
         await r.aclose()
     except Exception as exc:
@@ -94,15 +98,38 @@ def _check_playwright_browsers(browser_name: str = "chromium") -> bool:
 # Main execution logic
 # ---------------------------------------------------------------------------
 
-async def _execute_run(run_id: str, task_id: str):
+def compute_suite_timeout_seconds(
+    base_timeout_s: int,
+    scenario_count: int,
+    operation_budget_s: int = 0,
+) -> tuple[int, int]:
+    """
+    Compute (playwright_global_timeout_s, subprocess_timeout_s).
+    For tight explicit timeouts (< 30s), preserve the exact ceiling; for normal
+    runs (>= 30s), scale suite capacity by scenario count up to 600s so multi-scenario
+    plans complete and write results.json instead of being killed prematurely.
+    """
+    base = max(1, int(base_timeout_s or 120))
+    if base < 30:
+        return base, base + 5
+    scenario_budget = max(1, scenario_count) * 25 + 30
+    suite_s = max(base, min(600, max(scenario_budget, operation_budget_s + 20)))
+    return suite_s, suite_s + 20
+
+
+async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool):
     """Core async logic for executing a test run."""
-    from sqlalchemy import select
+    from sqlalchemy import select, update
     from sqlalchemy.orm import selectinload
     from app.database import AsyncSessionLocal
-    from app.models import TestRun, TestPlan, TestStep, StepResult, Artifact, RunStatus, StepStatus, FailureKind, HealAttempt, HealStatus, ArtifactKind
-    from app.services.test_generator import generate_playwright_test
+    from app.models import TestRun, TestPlan, StepResult, Artifact, RunStatus, StepStatus, ArtifactKind
+    from app.services.test_generator import (
+        generate_playwright_test,
+        extract_step_scenario_mapping,
+        group_steps_by_scenario,
+    )
+    from app.api.test_plans import _load_plan_metadata
     from app.services.report_service import save_reports
-    from app.schemas import TestRunOut
     import os, tempfile, subprocess, shutil
 
     async with AsyncSessionLocal() as db:
@@ -116,45 +143,33 @@ async def _execute_run(run_id: str, task_id: str):
             .where(TestRun.id == run_id)
         )
         run = result.scalar_one_or_none()
-        if not run:
+        if not run or run.status != RunStatus.QUEUED:
             log.error("tasks.run_not_found", run_id=run_id)
             return
 
-        # Check runner dependencies before proceeding
-        try:
-            node_exe, cli_path, node_modules_dir = _resolve_playwright_runner()
-        except RuntimeError as exc:
-            run.status = RunStatus.ERROR
-            run.error_message = str(exc)
-            run.finished_at = datetime.now(timezone.utc)
-            await db.commit()
-            await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": run.error_message})
+        started = datetime.now(timezone.utc)
+        claim = await db.execute(
+            update(TestRun).where(TestRun.id == run_id, TestRun.status == RunStatus.QUEUED)
+            .values(status=RunStatus.RUNNING, started_at=started, celery_task_id=task_id)
+        )
+        if claim.rowcount != 1:
             return
-
+        plan = run.test_plan
+        steps = sorted(plan.steps, key=lambda step: step.order) if plan else []
+        run.total_steps = len(steps)
+        step_results = [
+            StepResult(run_id=run_id, order=step.order, title=step.title, status=StepStatus.PENDING)
+            for step in steps
+        ]
+        db.add_all(step_results)
+        await db.commit()
+        await _broadcast(run_id, {"type": "run.started", "run_id": run_id, "status": "running"})
+        if not plan:
+            raise RuntimeError("No test plan attached to this run")
+        node_exe, cli_path, node_modules_dir = _resolve_playwright_runner()
         browser_to_run = run.browser or settings.PLAYWRIGHT_BROWSER or "chromium"
         if not _check_playwright_browsers(browser_to_run):
             log.warning("tasks.browser_not_detected_in_cache", browser=browser_to_run)
-
-        # Mark as running
-        run.status = RunStatus.RUNNING
-        run.started_at = datetime.now(timezone.utc)
-        run.celery_task_id = task_id
-        await db.commit()
-
-        await _broadcast(run_id, {"type": "run.started", "run_id": run_id, "status": "running"})
-
-        plan = run.test_plan
-        if not plan:
-            run.status = RunStatus.ERROR
-            run.error_message = "No test plan attached to this run"
-            run.finished_at = datetime.now(timezone.utc)
-            await db.commit()
-            await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": run.error_message})
-            return
-
-        steps = sorted(plan.steps, key=lambda s: s.order)
-        run.total_steps = len(steps)
-        await db.commit()
 
         raw_target_url = run.project.target_url or ""
         target_url = resolve_execution_url(raw_target_url) if raw_target_url else ""
@@ -168,7 +183,7 @@ async def _execute_run(run_id: str, task_id: str):
         )
 
         # Pre-execution Playwright connectivity verification in the worker environment
-        if target_url:
+        if target_url and not target_verified:
             probe = await asyncio.to_thread(
                 check_target_reachable_via_playwright,
                 raw_target_url,
@@ -182,14 +197,8 @@ async def _execute_run(run_id: str, task_id: str):
                     resolved_url=probe.resolved_url,
                     error=probe.error,
                 )
-                run.status = RunStatus.ERROR
-                run.error_message = probe.error or f"Target URL '{target_url}' is unreachable"
-                run.finished_at = datetime.now(timezone.utc)
-                await db.commit()
-                await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": run.error_message})
-                return
+                raise RuntimeError(probe.error or f"Target URL '{target_url}' is unreachable")
 
-        # ── Generate Playwright test code ──────────────────────────────────
         def _resolve_step_nav_value(step_val: Optional[str]) -> Optional[str]:
             if not step_val or (
                 target_url and step_val == "http://localhost:3000" and raw_target_url != "http://localhost:3000"
@@ -198,6 +207,8 @@ async def _execute_run(run_id: str, task_id: str):
             if step_val.startswith("http://") or step_val.startswith("https://"):
                 return resolve_execution_url(step_val)
             return step_val
+
+        scenario_meta = extract_step_scenario_mapping(_load_plan_metadata(plan.id))
 
         step_dicts = [
             {
@@ -215,40 +226,35 @@ async def _execute_run(run_id: str, task_id: str):
                 "timeout_ms": s.timeout_ms,
                 "retry_count": s.retry_count,
                 "is_sensitive": s.is_sensitive,
+                "test_case_id": scenario_meta.get(s.order, {}).get("id"),
+                "test_case_name": scenario_meta.get(s.order, {}).get("name"),
             }
             for s in steps
         ]
 
         try:
+            scenarios = group_steps_by_scenario(
+                plan.name,
+                step_dicts,
+                default_start_url=target_url or None,
+            )
+            operation_budget_s = sum(
+                min(s.timeout_ms or 30000, settings.PLAYWRIGHT_NAVIGATION_TIMEOUT_MS
+                    if s.action_type == "navigate" else settings.PLAYWRIGHT_ACTION_TIMEOUT_MS)
+                for s in steps
+            ) // 1000
+            suite_timeout_s, subprocess_timeout_s = compute_suite_timeout_seconds(
+                settings.TEST_TIMEOUT_SECONDS, len(scenarios), operation_budget_s,
+            )
             test_code = generate_playwright_test(
                 plan_name=plan.name,
                 steps=step_dicts,
                 total_timeout_ms=settings.TEST_TIMEOUT_SECONDS * 1000,
+                default_start_url=target_url or None,
             )
         except Exception as exc:
-            run.status = RunStatus.ERROR
-            run.error_message = f"Test generation failed: {exc}"
-            run.finished_at = datetime.now(timezone.utc)
-            await db.commit()
-            await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": run.error_message})
-            return
+            raise RuntimeError(f"Test generation failed: {exc}") from exc
 
-        # ── Create StepResult rows ─────────────────────────────────────────
-        step_results = []
-        for s in steps:
-            sr = StepResult(
-                run_id=run_id,
-                order=s.order,
-                title=s.title,
-                status=StepStatus.PENDING,
-            )
-            db.add(sr)
-            step_results.append(sr)
-        await db.flush()
-        await db.commit()
-
-        # ── Execute steps via Playwright in subprocess ─────────────────────
-        # We run Playwright in a sandboxed subprocess, not on the API server
         tmp_dir = tempfile.mkdtemp(prefix="ts_run_")
         artifact_run_dir = os.path.abspath(os.path.join(settings.ARTIFACT_DIR, run_id))
         os.makedirs(artifact_run_dir, exist_ok=True)
@@ -269,8 +275,12 @@ const {{ defineConfig }} = require('@playwright/test');
 module.exports = defineConfig({{
   testDir: '.',
   timeout: {settings.TEST_TIMEOUT_SECONDS * 1000},
+  globalTimeout: {suite_timeout_s * 1000},
   use: {{
 {base_url_line}
+    browserName: {json.dumps(browser_to_run)},
+    actionTimeout: {settings.PLAYWRIGHT_ACTION_TIMEOUT_MS},
+    navigationTimeout: {settings.PLAYWRIGHT_NAVIGATION_TIMEOUT_MS},
     screenshot: 'on',
     video: 'off',
     viewport: {{ width: {run.viewport_width}, height: {run.viewport_height} }},
@@ -294,62 +304,79 @@ module.exports = defineConfig({{
             elif "PLAYWRIGHT_BROWSERS_PATH" in proc_env and proc_env["PLAYWRIGHT_BROWSERS_PATH"] == "0":
                 del proc_env["PLAYWRIGHT_BROWSERS_PATH"]
 
-            proc = subprocess.run(
-                [
-                    node_exe,
-                    cli_path,
-                    "test",
-                    "--config", "playwright.config.js",
-                    "--output", screenshot_dir,
-                    "test.spec.js",
-                ],
-                capture_output=True,
-                text=True,
-                cwd=tmp_dir,
-                timeout=settings.TEST_TIMEOUT_SECONDS + 10,
-                env=proc_env,
-            )
+            journal = Path(artifact_run_dir) / "execution.jsonl"
+            proc_env["TESTSPHERE_STEP_LOG"] = str(journal)
+            rows = {sr.order: sr for sr in step_results}
+            offset = 0
 
-            # Parse JSON results if available
-            results_path = os.path.join(tmp_dir, "results.json")
+            async def persist_progress():
+                nonlocal offset
+                offset, changed = read_step_journal(journal, rows, offset)
+                if changed:
+                    run.passed_steps = sum(sr.status == StepStatus.PASSED for sr in step_results)
+                    run.failed_steps = sum(sr.status == StepStatus.FAILED for sr in step_results)
+                    await db.commit()
+                    last = changed[-1]
+                    await _broadcast(run_id, {"type": "step.updated", "run_id": run_id,
+                                     "step_order": last.order, "status": last.status.value, "title": last.title})
+
+            reason = ""
+            command = [node_exe, cli_path, "test", "--config", "playwright.config.js",
+                       "--output", screenshot_dir, "test.spec.js"]
+            deadline = time.monotonic() + subprocess_timeout_s
+            with tempfile.TemporaryFile() as output:
+                try:
+                    with playwright_process(command, cwd=tmp_dir, env=proc_env,
+                                            stdout=output, stderr=subprocess.STDOUT) as proc:
+                        while proc.poll() is None:
+                            await persist_progress()
+                            await db.refresh(run, ["status"])
+                            await db.commit()
+                            if run.status == RunStatus.CANCELLED:
+                                reason = "Execution cancelled."
+                                break
+                            if time.monotonic() >= deadline:
+                                reason = f"Test execution timed out after {subprocess_timeout_s}s (suite limit {suite_timeout_s}s)."
+                                break
+                            await asyncio.sleep(0.4)
+                finally:
+                    await persist_progress()
+                output.seek(0)
+                diagnostics = output.read().decode("utf-8", errors="replace")
+            results_path = Path(tmp_dir) / "results.json"
             pw_results = None
-            if os.path.exists(results_path):
+            if results_path.exists():
                 try:
-                    with open(results_path, encoding="utf-8") as f:
-                        pw_results = json.load(f)
-                except Exception as json_err:
-                    log.warning("tasks.json_report_parse_failed", error=str(json_err))
-            elif proc.stdout and proc.stdout.strip().startswith("{"):
+                    pw_results = json.loads(results_path.read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    log.warning("tasks.json_report_parse_failed", error=str(exc))
+            elif diagnostics.lstrip().startswith("{"):
                 try:
-                    pw_results = json.loads(proc.stdout.strip())
-                except Exception as json_err:
-                    log.warning("tasks.stdout_json_parse_failed", error=str(json_err))
+                    pw_results = json.loads(diagnostics)
+                except ValueError:
+                    pass
 
-            from app.services.result_mapper import map_playwright_results
+            step_scenario_labels = {
+                order: f"{info['id']}: {info['name']}"
+                for order, info in scenario_meta.items()
+            } or None
 
             summary = map_playwright_results(
                 step_results=step_results,
                 pw_results=pw_results,
-                proc_returncode=proc.returncode,
-                proc_stderr=proc.stderr or "",
-                proc_stdout=proc.stdout or "",
+                proc_returncode=proc.returncode or int(bool(reason)),
+                proc_stderr=reason or diagnostics,
                 browser_name=browser_to_run,
+                step_scenario_map=step_scenario_labels,
             )
-
-            for sr in step_results:
-                await _broadcast(run_id, {
-                    "type": "step.updated",
-                    "run_id": run_id,
-                    "step_order": sr.order,
-                    "status": sr.status.value,
-                    "title": sr.title,
-                })
 
             # Final run status
             run.passed_steps = summary.passed_count
             run.failed_steps = summary.failed_count
             run.healed_steps = summary.healed_count
-            run.status = summary.run_status
+            await db.refresh(run, ["status"])
+            if run.status != RunStatus.CANCELLED:
+                run.status = summary.run_status
             if summary.error_message:
                 run.error_message = summary.error_message
 
@@ -371,20 +398,23 @@ module.exports = defineConfig({{
                         except Exception:
                             pass
 
-            # Save screenshots as artifacts
+            # Save screenshots as artifacts (including nested test-specific folders)
             if os.path.exists(screenshot_dir):
-                for img_file in os.listdir(screenshot_dir):
-                    if img_file.endswith(".png"):
-                        stored_img_path = os.path.abspath(os.path.join(screenshot_dir, img_file))
-                        art = Artifact(
-                            run_id=run_id,
-                            kind=ArtifactKind.SCREENSHOT,
-                            filename=img_file,
-                            stored_path=stored_img_path,
-                            file_size=os.path.getsize(stored_img_path),
-                            mime_type="image/png",
-                        )
-                        db.add(art)
+                for root_dir, _, files in os.walk(screenshot_dir):
+                    for img_file in files:
+                        if img_file.endswith(".png"):
+                            stored_img_path = os.path.abspath(os.path.join(root_dir, img_file))
+                            rel_name = os.path.relpath(stored_img_path, screenshot_dir).replace("\\", "/")
+                            art = Artifact(
+                                run_id=run_id,
+                                kind=ArtifactKind.SCREENSHOT,
+                                filename=rel_name,
+                                stored_path=stored_img_path,
+                                file_size=os.path.getsize(stored_img_path),
+                                mime_type="image/png",
+                                is_on_failure="failed" in img_file.lower(),
+                            )
+                            db.add(art)
 
             # Generate reports
             run_dict = {
@@ -402,7 +432,7 @@ module.exports = defineConfig({{
                         "title": sr.title,
                         "status": sr.status.value,
                         "duration_ms": sr.duration_ms,
-                        "error_message": sr.error_message,
+                        "error_message": sr.error_message or (" ".join(sr.logs or []) if sr.status == StepStatus.SKIPPED else None),
                     }
                     for sr in step_results
                 ],
@@ -427,65 +457,36 @@ module.exports = defineConfig({{
 
             await db.commit()
 
-        except subprocess.TimeoutExpired:
-            timeout_msg = f"Test execution timed out after {settings.TEST_TIMEOUT_SECONDS}s"
-            run.status = RunStatus.ERROR
-            run.error_message = timeout_msg
-            run.finished_at = datetime.now(timezone.utc)
-            if run.started_at and run.finished_at:
-                run.duration_ms = int((run.finished_at - run.started_at).total_seconds() * 1000)
-            now = datetime.now(timezone.utc)
-            first_pending = True
-            for sr in step_results:
-                if sr.status == StepStatus.PENDING:
-                    if first_pending:
-                        sr.status = StepStatus.FAILED
-                        sr.error_message = timeout_msg
-                        sr.failure_kind = FailureKind.TIMEOUT
-                        sr.started_at = now
-                        sr.finished_at = now
-                        sr.duration_ms = 0
-                        first_pending = False
-                    else:
-                        sr.status = StepStatus.SKIPPED
-                        sr.error_message = None
-            run.passed_steps = sum(1 for sr in step_results if sr.status == StepStatus.PASSED)
-            run.failed_steps = sum(1 for sr in step_results if sr.status == StepStatus.FAILED)
-            await db.commit()
-        except Exception as exc:
-            log.exception("tasks.run_failed", run_id=run_id, error=str(exc))
-            run.status = RunStatus.ERROR
-            run.error_message = str(exc)
-            run.finished_at = datetime.now(timezone.utc)
-            if run.started_at and run.finished_at:
-                run.duration_ms = int((run.finished_at - run.started_at).total_seconds() * 1000)
-            now = datetime.now(timezone.utc)
-            first_pending = True
-            for sr in step_results:
-                if sr.status == StepStatus.PENDING:
-                    if first_pending:
-                        sr.status = StepStatus.FAILED
-                        sr.error_message = str(exc)
-                        sr.started_at = now
-                        sr.finished_at = now
-                        sr.duration_ms = 0
-                        first_pending = False
-                    else:
-                        sr.status = StepStatus.SKIPPED
-                        sr.error_message = None
-            run.passed_steps = sum(1 for sr in step_results if sr.status == StepStatus.PASSED)
-            run.failed_steps = sum(1 for sr in step_results if sr.status == StepStatus.FAILED)
-            await db.commit()
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-            await _broadcast(run_id, {
-                "type": "run.finished",
-                "run_id": run_id,
-                "status": run.status.value,
-                "passed": run.passed_steps,
-                "failed": run.failed_steps,
-                "duration_ms": run.duration_ms,
-            })
+        await _broadcast(run_id, {
+            "type": "run.finished",
+            "run_id": run_id,
+            "status": run.status.value,
+            "passed": run.passed_steps,
+            "failed": run.failed_steps,
+            "duration_ms": run.duration_ms,
+        })
+
+
+async def _execute_run(run_id: str, task_id: str, target_verified: bool = False):
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from app.database import AsyncSessionLocal
+    from app.models import TestRun, RunStatus
+
+    try:
+        await _execute_claimed_run(run_id, task_id, target_verified)
+    except Exception as exc:
+        log.exception("tasks.execution_interrupted", run_id=run_id)
+        async with AsyncSessionLocal() as db:
+            run = await db.scalar(select(TestRun).options(selectinload(TestRun.step_results))
+                                  .where(TestRun.id == run_id))
+            if run and run.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+                finalize_interrupted_run(run, str(exc))
+                await db.commit()
+                await _broadcast(run_id, {"type": "run.error", "run_id": run_id, "error": str(exc)})
+        raise
 
 
 # ---------------------------------------------------------------------------

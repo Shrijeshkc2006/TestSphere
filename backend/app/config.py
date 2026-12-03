@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import List
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -31,9 +32,20 @@ class Settings(BaseSettings):
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
 
-    # AI (loaded from .env / environment variables)
+    # AI provider selection ('groq' default primary, 'gemini' manually selectable)
+    AI_PROVIDER: str = "groq"
+    AI_DOM_GROUNDING_ENABLED: bool = True
+
+    # Groq (OpenAI-compatible Chat Completions)
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_TIMEOUT_SECONDS: int = Field(default=120, gt=0)
+
+    # Gemini (loaded from .env / environment variables when AI_PROVIDER=gemini)
     GOOGLE_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash"
+    GEMINI_TIMEOUT_SECONDS: int = Field(default=120, gt=0)
 
     # File upload
     UPLOAD_DIR: str = "./uploads"
@@ -42,6 +54,8 @@ class Settings(BaseSettings):
     # Test execution
     PLAYWRIGHT_BROWSER: str = "chromium"
     TEST_TIMEOUT_SECONDS: int = 120
+    PLAYWRIGHT_ACTION_TIMEOUT_MS: int = Field(default=5000, gt=0)
+    PLAYWRIGHT_NAVIGATION_TIMEOUT_MS: int = Field(default=10000, gt=0)
     CONTAINER_MEMORY_LIMIT: str = "512m"
     CONTAINER_CPU_LIMIT: float = 1.0
 
@@ -73,8 +87,17 @@ class Settings(BaseSettings):
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
     @property
+    def ACTIVE_AI_PROVIDER(self) -> str:
+        return (self.AI_PROVIDER or "groq").strip().lower()
+
+    @property
     def AI_AVAILABLE(self) -> bool:
-        return bool(self.GOOGLE_API_KEY)
+        provider = self.ACTIVE_AI_PROVIDER
+        if provider == "groq":
+            return bool((self.GROQ_API_KEY or "").strip())
+        if provider == "gemini":
+            return bool((self.GOOGLE_API_KEY or "").strip())
+        return False
 
     @property
     def REDIS_AVAILABLE(self) -> bool:

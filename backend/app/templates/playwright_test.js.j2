@@ -4,52 +4,107 @@
 
 const { test, expect } = require('@playwright/test');
 
+const fs = require('node:fs');
+
+function record(order, status, message, stack) {
+  if (process.env.TESTSPHERE_STEP_LOG) {
+    const event = { order, status, message, stack, time: Date.now() };
+    fs.appendFileSync(process.env.TESTSPHERE_STEP_LOG, JSON.stringify(event) + '\n');
+  }
+}
+
 test.describe({{ plan_name | tojson }}, () => {
   test.setTimeout({{ total_timeout_ms }});
 
-  {% for step in steps %}
-  // Step {{ step.order }}: {{ step.title }}
-  {% endfor %}
-
-  test({{ plan_name | tojson }}, async ({ page, context }) => {
-    // Capture console errors
+  {% for scenario in scenarios %}
+  test({{ scenario.test_title | tojson }}, async ({ page, context }) => {
     const consoleErrors = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
-    });
-
-    // Capture failed network requests
     const failedRequests = [];
-    page.on('requestfailed', request => {
-      failedRequests.push({ url: request.url(), failure: request.failure()?.errorText });
-    });
+    function observePage(currentPage) {
+      currentPage.on('console', msg => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      currentPage.on('requestfailed', request => {
+        failedRequests.push({ url: request.url(), failure: request.failure()?.errorText });
+      });
+    }
+    observePage(page);
 
-    {% for step in steps %}
-    // -- Step {{ step.order }}: {{ step.title }} ------------------------------
-    {% if step.description %}
-    // {{ step.description }}
+    const blocked = new Map();
+    const failures = [];
+    let navigationFailed = false;
+    let bootstrapError;
+    {% if scenario.bootstrap_url %}
+    try {
+      await page.goto({{ scenario.bootstrap_url | tojson }}, { waitUntil: 'domcontentloaded', timeout: {{ navigation_timeout }} });
+    } catch (error) {
+      navigationFailed = true;
+      bootstrapError = 'Scenario setup failed: ' + error.message;
+      failures.push(bootstrapError);
+    }
     {% endif %}
+
+    async function runStep(order, title, action, prerequisites, operation) {
+      if (action === 'navigate') bootstrapError = undefined;
+      const prerequisite = prerequisites.find(id => blocked.has(id));
+      const reason = prerequisite !== undefined
+        ? 'Prerequisite step ' + prerequisite + ' did not complete.'
+        : bootstrapError;
+      if (reason || !operation) {
+        const message = reason || 'Unsupported action: ' + action;
+        if (!operation) failures.push(message);
+        blocked.set(order, message);
+        record(order, 'skipped', message);
+        await test.step('Skipped step ' + order + ': ' + message, async () => {});
+        return;
+      }
+
+      record(order, 'running');
+      try {
+        await test.step('Step ' + order + ': ' + title, operation);
+      } catch (error) {
+        if (action === 'navigate') navigationFailed = true;
+        blocked.set(order, error.message);
+        failures.push('Step ' + order);
+        record(order, 'failed', error.message, error.stack);
+        return;
+      }
+      record(order, 'passed');
+    }
+
+    {% for step in scenario.steps %}
+    {% set arguments = [step.order, step.title, step.action_type, step.prerequisites] %}
+    await runStep({% for argument in arguments %}{{ argument | tojson }}, {% endfor %}
     {%- if step.action_type == 'navigate' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
-      await page.goto({{ (step.value or '') | tojson }}, { waitUntil: 'domcontentloaded', timeout: {{ step.timeout_ms or 30000 }} });
+    async () => {
+      const url = {{ (step.value or '') | tojson }};
+      const timeout = {{ step.timeout_ms }};
+      // Chromium can still be committing its error document on the old tab.
+      // Keep this scenario's cookies and origin storage in the same context.
+      if (navigationFailed) {
+        const previous = page;
+        page = await context.newPage();
+        observePage(page);
+        await previous.close();
+      }
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      navigationFailed = false;
     });
 
     {%- elif step.action_type == 'click' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       const el = page.locator({{ (step.selector or '') | tojson }});
-      await expect(el).toBeVisible({ timeout: {{ step.timeout_ms or 10000 }} });
       await el.click({ timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'fill' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       const el = page.locator({{ (step.selector or '') | tojson }});
-      await expect(el).toBeVisible({ timeout: {{ step.timeout_ms or 10000 }} });
       await el.fill({{ (step.value or '') | tojson }}, { timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'assert_text' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       {% if step.selector %}
       await expect(page.locator({{ (step.selector or '') | tojson }})).toContainText({{ (step.assertion or '') | tojson }}, { timeout: {{ step.timeout_ms or 10000 }} });
       {% else %}
@@ -58,51 +113,61 @@ test.describe({{ plan_name | tojson }}, () => {
     });
 
     {%- elif step.action_type == 'assert_visible' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       await expect(page.locator({{ (step.selector or '') | tojson }})).toBeVisible({ timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'assert_url' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       await expect(page).toHaveURL(new RegExp({{ (step.assertion or '') | tojson }}), { timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'wait' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       {% if step.selector %}
       await page.waitForSelector({{ (step.selector or '') | tojson }}, { timeout: {{ step.timeout_ms or 10000 }} });
       {% else %}
-      await page.waitForTimeout({{ step.value or 1000 }});
+      const delay = Number({{ (step.value or '1000') | tojson }});
+      if (!Number.isFinite(delay) || delay < 0) throw new Error('Invalid wait duration');
+      await page.waitForTimeout(Math.min(delay, {{ step.timeout_ms }}));
+      if (delay > {{ step.timeout_ms }}) throw new Error('Wait timed out after {{ step.timeout_ms }}ms');
       {% endif %}
     });
 
     {%- elif step.action_type == 'screenshot' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
-      await page.screenshot({ path: 'screenshots/step-{{ step.order }}.png', fullPage: false });
+    async () => {
+      await page.screenshot({ path: 'screenshots/step-{{ step.order }}.png', timeout: {{ step.timeout_ms }}, fullPage: false });
     });
 
     {%- elif step.action_type == 'hover' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       await page.locator({{ (step.selector or '') | tojson }}).hover({ timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'select' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
-      await page.locator({{ (step.selector or '') | tojson }}).selectOption({{ (step.value or '') | tojson }}, { timeout: {{ step.timeout_ms or 10000 }} });
+    async () => {
+      const selectEl = page.locator({{ (step.selector or '') | tojson }});
+      const targetVal = {{ (step.value or '') | tojson }};
+      try {
+        await selectEl.selectOption({ value: targetVal }, { timeout: {{ step.timeout_ms }} });
+      } catch (error) {
+        const available = await selectEl.locator('option').evaluateAll(opts => opts.map(o => o.value));
+        throw new Error(error.message + ' Available options: ' + JSON.stringify(available));
+      }
     });
 
     {%- elif step.action_type == 'check' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       await page.locator({{ (step.selector or '') | tojson }}).check({ timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- elif step.action_type == 'uncheck' %}
-    await test.step({{ ("Step " ~ step.order ~ ": " ~ step.title) | tojson }}, async () => {
+    async () => {
       await page.locator({{ (step.selector or '') | tojson }}).uncheck({ timeout: {{ step.timeout_ms or 10000 }} });
     });
 
     {%- else %}
-    // Unknown action_type: {{ step.action_type }} — skipped
+    null);
     {%- endif %}
 
     {% endfor %}
@@ -114,5 +179,7 @@ test.describe({{ plan_name | tojson }}, () => {
     if (failedRequests.length > 0) {
       console.log('Failed requests:', JSON.stringify(failedRequests));
     }
+    if (failures.length) throw new Error(failures.join(', '));
   });
+  {% endfor %}
 });

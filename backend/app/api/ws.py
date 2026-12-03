@@ -77,7 +77,7 @@ async def _redis_stream(websocket: WebSocket, run_id: str):
 
         while True:
             try:
-                message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=30)
+                message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True, timeout=25), timeout=30)
             except asyncio.TimeoutError:
                 await websocket.send_json({"type": "ws.heartbeat"})
                 continue

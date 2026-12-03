@@ -1,4 +1,5 @@
 """Test plans router."""
+import asyncio
 import json
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -20,12 +21,22 @@ from app.schemas import (
 from app.auth import get_current_user
 from app.services.ai_service import (
     generate_test_plan,
+    AIAuthenticationError,
     AIConfigurationError,
     AIConnectivityError,
     AIQuotaExceededError,
     AIResponseFormatError,
+    AIServiceUnavailableError,
+    AITimeoutError,
 )
-from app.services.test_generator import generate_playwright_test
+from app.services.playwright_connectivity import (
+    inspect_target_dom,
+    verify_selectors_against_dom,
+)
+from app.services.test_generator import (
+    generate_playwright_test,
+    extract_step_scenario_mapping,
+)
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -42,12 +53,14 @@ def _save_plan_metadata(
     total_test_cases: int,
     test_cases: list[dict],
     execution_metadata: Optional[Dict[str, Any]],
+    step_scenarios: Optional[Dict[str, str]] = None,
 ) -> None:
     try:
         payload = {
             "total_test_cases": total_test_cases,
             "test_cases": test_cases,
             "execution_metadata": execution_metadata or {},
+            "step_scenarios": step_scenarios or {},
         }
         _plan_metadata_path(plan_id).write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except Exception as exc:
@@ -178,18 +191,46 @@ async def generate_plan(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    dom_result = None
+    generation_context = project.description
+    if project.target_url and settings.AI_DOM_GROUNDING_ENABLED and settings.AI_AVAILABLE:
+        try:
+            dom_result = await asyncio.to_thread(inspect_target_dom, project.target_url)
+            if dom_result and dom_result.inspected and dom_result.dom_summary:
+                generation_context = (
+                    f"{project.description}\n\n{dom_result.dom_summary}"
+                    if project.description
+                    else dom_result.dom_summary
+                )
+        except Exception as dom_exc:
+            log.warning("test_plans.dom_grounding_skipped", project_id=data.project_id, error=str(dom_exc))
+
     try:
         ai_plan = await generate_test_plan(
             requirements=data.requirements,
             target_url=project.target_url,
             framework=project.framework,
-            context=project.description,
+            context=generation_context,
             plan_name=data.name,
         )
     except AIQuotaExceededError as exc:
-        log.warning("test_plans.ai_quota_exceeded", project_id=data.project_id, retry_after=exc.retry_after_seconds)
+        log.warning(
+            "test_plans.ai_quota_exceeded",
+            project_id=data.project_id,
+            retry_after=exc.retry_after_seconds,
+            daily_quota=getattr(exc, "is_daily_quota", False),
+        )
         headers = {"Retry-After": str(exc.retry_after_seconds)} if exc.retry_after_seconds else None
         raise HTTPException(status_code=429, detail=str(exc), headers=headers)
+    except AIServiceUnavailableError as exc:
+        log.warning("test_plans.ai_service_unavailable", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc))
+    except AITimeoutError as exc:
+        log.warning("test_plans.ai_timeout", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=504, detail=str(exc))
+    except AIAuthenticationError as exc:
+        log.error("test_plans.ai_auth_failed", project_id=data.project_id, error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc))
     except AIConfigurationError as exc:
         log.error("test_plans.ai_not_configured", project_id=data.project_id, error=str(exc))
         raise HTTPException(status_code=503, detail=str(exc))
@@ -202,6 +243,35 @@ async def generate_plan(
     except Exception as exc:
         log.error("test_plans.ai_unexpected_error", project_id=data.project_id, error_type=type(exc).__name__, error=str(exc))
         raise HTTPException(status_code=502, detail=f"AI generation failed: {exc}")
+
+    if dom_result and dom_result.inspected:
+        sel_check = verify_selectors_against_dom(
+            dom_result,
+            [s.selector for s in ai_plan.steps if s.selector],
+            select_steps=[
+                {"order": s.order, "selector": s.selector, "value": s.value}
+                for s in ai_plan.steps
+                if s.action_type == "select" and s.selector
+            ],
+        )
+        ai_plan.execution_metadata = {
+            **(ai_plan.execution_metadata or {}),
+            "selector_verification": sel_check,
+        }
+        unmatched = sel_check.get("unmatched_testid_selectors") or []
+        if unmatched:
+            ai_plan.warnings = list(ai_plan.warnings or []) + [
+                f"Unverified data-testid selector(s) not observed on inspected routes ({', '.join(sel_check.get('visited_urls', [])[:3])}): {', '.join(unmatched[:8])}"
+            ]
+        missing_opts = sel_check.get("missing_select_options") or []
+        if missing_opts:
+            opt_notes = [
+                f"step {m['order']} ({m['selector']} value={m['value']!r}: {m['reason']}, available={m['available_values']})"
+                for m in missing_opts[:5]
+            ]
+            ai_plan.warnings = list(ai_plan.warnings or []) + [
+                f"Unverified <select> option value(s): {'; '.join(opt_notes)}"
+            ]
 
     plan = TestPlan(
         project_id=data.project_id,
@@ -237,6 +307,11 @@ async def generate_plan(
         total_test_cases=ai_plan.total_test_cases,
         test_cases=[tc.model_dump() for tc in ai_plan.test_cases],
         execution_metadata=ai_plan.execution_metadata,
+        step_scenarios={
+            str(s.order): s.test_case_id
+            for s in ai_plan.steps
+            if s.test_case_id
+        },
     )
 
     result = await db.execute(
@@ -292,6 +367,9 @@ async def generate_code(
 ):
     """Generate Playwright test code locally from the approved test plan (zero AI calls)."""
     plan = await _get_plan_or_404(plan_id, current_user, db)
+    proj_res = await db.execute(select(Project).where(Project.id == plan.project_id))
+    proj = proj_res.scalar_one_or_none()
+    scenario_map = extract_step_scenario_mapping(_load_plan_metadata(plan.id))
 
     step_dicts = [
         {
@@ -300,11 +378,17 @@ async def generate_code(
             "value": s.value, "assertion": s.assertion,
             "timeout_ms": s.timeout_ms, "retry_count": s.retry_count,
             "is_sensitive": s.is_sensitive,
+            "test_case_id": scenario_map.get(s.order, {}).get("id"),
+            "test_case_name": scenario_map.get(s.order, {}).get("name"),
         }
         for s in plan.steps
     ]
 
-    code = generate_playwright_test(plan_name=plan.name, steps=step_dicts)
+    code = generate_playwright_test(
+        plan_name=plan.name,
+        steps=step_dicts,
+        default_start_url=proj.target_url if proj else None,
+    )
     filename = f"{plan.name.lower().replace(' ', '_')}_v{plan.version + 1}.spec.js"
 
     gen = GeneratedTest(

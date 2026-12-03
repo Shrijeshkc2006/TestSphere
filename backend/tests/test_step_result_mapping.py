@@ -307,6 +307,7 @@ def test_scenario_e_test_interrupted():
         }]
     }
 
+    step_results[1].status = StepStatus.RUNNING  # Observed step start before reporter shutdown.
     summary = map_playwright_results(step_results, pw_results, proc_returncode=1)
 
     assert summary.run_status == RunStatus.FAILED
@@ -345,12 +346,12 @@ def test_scenario_f_missing_or_invalid_report():
 
     assert summary.run_status == RunStatus.ERROR
     assert summary.passed_count == 0
-    assert summary.failed_count == 1
+    assert summary.failed_count == 0
     assert "Node v8 memory allocation failed" in summary.error_message
 
     # No unverified steps marked passed
-    assert step_results[0].status == StepStatus.FAILED
-    assert "memory allocation failed" in step_results[0].error_message
+    assert step_results[0].status == StepStatus.SKIPPED
+    assert "memory allocation failed" in step_results[0].logs[0]
     assert step_results[1].status == StepStatus.SKIPPED
 
 
@@ -411,6 +412,31 @@ def test_scenario_h_zero_steps():
     assert summary.failed_count == 0
 
 
+def test_expired_worker_recovers_uncommitted_events_and_keeps_finished_steps(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.config import settings
+    from app.models import TestRun
+    from app.services.result_mapper import reconcile_expired_run
+
+    monkeypatch.setattr(settings, "ARTIFACT_DIR", str(tmp_path))
+    run = TestRun(id="lost-worker", status=RunStatus.RUNNING,
+                  started_at=datetime.now(timezone.utc) - timedelta(hours=3))
+    run.step_results = _create_mock_step_results([(1, "Passed"), (2, "Interrupted"), (3, "Unreached")])
+    journal = tmp_path / run.id / "execution.jsonl"
+    journal.parent.mkdir()
+    journal.write_bytes(
+        b'{"order":1,"status":"passed","time":1000}\n'
+        b'{"order":2,"status":"running","time":2000}\n'
+        b'{"order":2,"status":"pa'
+    )
+    reconcile_expired_run(run)
+    reconcile_expired_run(run)
+    assert run.status == RunStatus.FAILED
+    assert (run.passed_steps, run.failed_steps) == (1, 1)
+    assert [row.status for row in run.step_results] == [StepStatus.PASSED, StepStatus.FAILED, StepStatus.SKIPPED]
+    assert run.step_results[2].logs
+
+
 def test_scenario_h_malformed_code():
     step_results = _create_mock_step_results([(1, "Bad code step")])
     summary = map_playwright_results(
@@ -421,8 +447,8 @@ def test_scenario_h_malformed_code():
     )
     assert summary.run_status == RunStatus.ERROR
     assert "SyntaxError" in summary.error_message
-    assert step_results[0].status == StepStatus.FAILED
-    assert "SyntaxError" in step_results[0].error_message
+    assert step_results[0].status == StepStatus.SKIPPED
+    assert "SyntaxError" in step_results[0].logs[0]
 
 
 # ---------------------------------------------------------------------------
@@ -450,11 +476,11 @@ def test_failure_before_steps_start():
     }
 
     summary = map_playwright_results(step_results, pw_results, proc_returncode=1)
-    assert summary.run_status == RunStatus.FAILED
+    assert summary.run_status == RunStatus.ERROR
     assert summary.passed_count == 0
-    assert summary.failed_count == 1
-    assert step_results[0].status == StepStatus.FAILED
-    assert "Browser context crashed" in step_results[0].error_message
+    assert summary.failed_count == 0
+    assert step_results[0].status == StepStatus.SKIPPED
+    assert "Browser context crashed" in step_results[0].logs[0]
     assert step_results[1].status == StepStatus.SKIPPED
 
 
@@ -529,7 +555,7 @@ def test_real_playwright_execution_middle_step_failure():
     steps_def = [
         {"order": 1, "title": "Load Content", "action_type": "navigate", "value": "data:text/html,<div id='ok'>OK</div>", "timeout_ms": 5000},
         {"order": 2, "title": "Assert Missing", "action_type": "assert_visible", "selector": "#non-existent-selector", "timeout_ms": 1000},
-        {"order": 3, "title": "Never Reached", "action_type": "assert_text", "selector": "#ok", "assertion": "OK", "timeout_ms": 5000},
+        {"order": 3, "title": "Independent assertion", "action_type": "assert_text", "selector": "#ok", "assertion": "OK", "timeout_ms": 5000},
     ]
 
     test_code = generate_playwright_test("Fail Middle Test", steps_def, total_timeout_ms=30000)
@@ -537,7 +563,7 @@ def test_real_playwright_execution_middle_step_failure():
     step_results = _create_mock_step_results([
         (1, "Load Content"),
         (2, "Assert Missing"),
-        (3, "Never Reached"),
+        (3, "Independent assertion"),
     ])
 
     tmp_dir = tempfile.mkdtemp(prefix="ts_p2_fail_")
@@ -573,7 +599,7 @@ module.exports = defineConfig({
         summary = map_playwright_results(step_results, pw_results, proc.returncode, proc.stderr, proc.stdout)
 
         assert summary.run_status == RunStatus.FAILED
-        assert summary.passed_count == 1
+        assert summary.passed_count == 2
         assert summary.failed_count == 1
 
         # Step 1 passed with execution duration
@@ -587,8 +613,8 @@ module.exports = defineConfig({
         assert "non-existent-selector" in step_results[1].error_message
         assert step_results[1].failure_kind in (FailureKind.LOCATOR, FailureKind.TIMEOUT)
 
-        # Step 3 skipped and not assigned step 2's error
-        assert step_results[2].status == StepStatus.SKIPPED
+        # Step 3 still checks the visible content.
+        assert step_results[2].status == StepStatus.PASSED
         assert step_results[2].error_message is None
 
     finally:

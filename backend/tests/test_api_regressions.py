@@ -32,7 +32,10 @@ async def test_db():
 
 
 @pytest_asyncio.fixture
-async def client(test_db):
+async def client(test_db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "AI_DOM_GROUNDING_ENABLED", False)
+
     async def override_get_db():
         yield test_db
 
@@ -61,6 +64,7 @@ async def auth_user(test_db):
 async def test_demo_plan_smoke_test_generation(monkeypatch):
     """Verify explicit DEMO_MODE=True returns a clearly labeled fallback smoke test plan."""
     from app.config import settings
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "")
     monkeypatch.setattr(settings, "DEMO_MODE", True)
 
@@ -92,6 +96,7 @@ async def test_demo_plan_smoke_test_generation(monkeypatch):
 async def test_missing_api_key_raises_when_demo_mode_disabled(client, test_db, auth_user, monkeypatch):
     """Verify missing GOOGLE_API_KEY with DEMO_MODE=False fails loudly instead of returning fallback."""
     from app.config import settings
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
 
@@ -124,6 +129,7 @@ async def test_malformed_ai_response_raises_format_error(client, test_db, auth_u
     from app.config import settings
     from app.services import ai_service
 
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr(settings, "DEMO_MODE", False)
 

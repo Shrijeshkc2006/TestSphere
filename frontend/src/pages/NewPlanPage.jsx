@@ -125,7 +125,13 @@ export default function NewPlanPage() {
       setName(plan.name);
     } catch (e) {
       if (e.status === 429) {
-        setError(e.message || 'Gemini quota exceeded (429). Please wait before retrying; your existing plans and draft input are preserved.');
+        setError(e.message || 'AI rate or quota limit exceeded (429). Please wait before retrying; your existing plans and draft input are preserved.');
+      } else if (e.status === 503) {
+        setError(e.message || 'AI service is temporarily unavailable or not configured (503). Check your backend AI configuration and retry; your draft input is preserved.');
+      } else if (e.status === 504) {
+        setError(e.message || 'AI generation timed out (504). Try narrowing your requirements or retrying shortly; your draft input is preserved.');
+      } else if (e.status === 502) {
+        setError(e.message || 'AI returned an invalid response or connectivity failure (502). Please verify your connection and retry.');
       } else {
         setError(e.message);
       }

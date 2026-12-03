@@ -60,6 +60,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "version": "1.0.0",
             "db_type": "sqlite" if settings.IS_SQLITE else "postgresql",
+            "ai_provider": settings.ACTIVE_AI_PROVIDER,
             "ai_available": settings.AI_AVAILABLE,
         }
 

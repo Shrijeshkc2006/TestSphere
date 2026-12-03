@@ -5,6 +5,8 @@ Parses Playwright JSON reporter output and maps execution results to TestSphere 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import json
+from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple
 
 from app.models import StepResult, StepStatus, RunStatus, FailureKind
@@ -64,6 +66,7 @@ def extract_playwright_test_data(pw_results: Optional[Dict[str, Any]]) -> Dict[s
         "test_error": None,
         "test_duration_ms": 0,
         "steps": [],
+        "specs": [],
         "errors": [],
     }
 
@@ -101,7 +104,8 @@ def extract_playwright_test_data(pw_results: Optional[Dict[str, Any]]) -> Dict[s
 
     result_data["is_valid"] = True
 
-    # Find the primary test result
+    # Aggregate all specs (supports independent scenario `test(...)` blocks)
+    spec_statuses = []
     for spec in all_specs:
         tests = spec.get("tests", [])
         if not tests:
@@ -113,19 +117,24 @@ def extract_playwright_test_data(pw_results: Optional[Dict[str, Any]]) -> Dict[s
 
         # Use the latest execution attempt
         test_run_res = results_list[-1]
-        result_data["test_status"] = test_run_res.get("status")
-        result_data["test_duration_ms"] = test_run_res.get("duration", 0)
+        spec_status = test_run_res.get("status")
+        spec_title = spec.get("title", "")
+        spec_statuses.append(spec_status)
+        result_data["test_duration_ms"] += test_run_res.get("duration", 0) or 0
 
-        # Top error in test result
         err_obj = test_run_res.get("error")
         if not err_obj and test_run_res.get("errors"):
             err_obj = test_run_res["errors"][0]
+        spec_err = None
         if err_obj:
-            result_data["test_error"] = {
+            spec_err = {
                 "message": clean_ansi(err_obj.get("message")),
                 "stack": clean_ansi(err_obj.get("stack", "")),
             }
+            if result_data["test_error"] is None:
+                result_data["test_error"] = spec_err
 
+        spec_step_orders = []
         # Collect user steps (exclude internal hook steps)
         for step in test_run_res.get("steps", []):
             if not isinstance(step, dict):
@@ -150,14 +159,34 @@ def extract_playwright_test_data(pw_results: Optional[Dict[str, Any]]) -> Dict[s
                     "stack": clean_ansi(step_err.get("stack", "")),
                 }
 
+            parsed_order, _ = parse_step_title(title)
+            if parsed_order is not None:
+                spec_step_orders.append(parsed_order)
+
             result_data["steps"].append({
                 "title": title,
                 "duration_ms": step.get("duration", 0),
                 "error": err_payload,
+                "spec_title": spec_title,
+                "spec_status": spec_status,
             })
 
-        # Break after finding the primary test result
-        break
+        result_data["specs"].append({
+            "title": spec_title,
+            "status": spec_status,
+            "error": spec_err,
+            "step_orders": spec_step_orders,
+        })
+
+    if spec_statuses:
+        if any(s in ("timedOut",) for s in spec_statuses):
+            result_data["test_status"] = "timedOut"
+        elif any(s in ("interrupted",) for s in spec_statuses):
+            result_data["test_status"] = "interrupted"
+        elif any(s in ("failed", "unexpected") for s in spec_statuses):
+            result_data["test_status"] = "failed"
+        else:
+            result_data["test_status"] = spec_statuses[-1]
 
     return result_data
 
@@ -170,6 +199,7 @@ class MappingSummary:
     failed_count: int
     healed_count: int
     total_duration_ms: Optional[int]
+    skipped_count: int = 0
 
 
 def map_playwright_results(
@@ -179,6 +209,7 @@ def map_playwright_results(
     proc_stderr: str = "",
     proc_stdout: str = "",
     browser_name: str = "chromium",
+    step_scenario_map: Optional[Dict[int, str]] = None,
 ) -> MappingSummary:
     """
     Map Playwright execution results to StepResult objects and determine run status.
@@ -186,203 +217,68 @@ def map_playwright_results(
     now = datetime.now(timezone.utc)
     extracted = extract_playwright_test_data(pw_results)
 
-    # Browser executable missing check
-    combined_err = f"{proc_stderr}\n{proc_stdout}"
-    if "Executable doesn't exist" in combined_err:
-        err_msg = (
-            f"Playwright browser binary missing for {browser_name}. "
-            f"Please run 'npx playwright install {browser_name}' or 'python -m playwright install {browser_name}'."
+    known = {sr.order: sr for sr in step_results}
+    error = extracted["test_error"] or {}
+    detail = clean_ansi(proc_stderr or proc_stdout or "")[:1600]
+    reason = error.get("message") or next(iter(extracted["errors"]), None) or detail
+    if not extracted["is_valid"] and proc_returncode:
+        reason = f"Playwright exited with code {proc_returncode} before producing a complete report." + (
+            f" {reason}" if reason else ""
         )
-        for i, sr in enumerate(step_results):
-            if i == 0:
-                sr.status = StepStatus.FAILED
-                sr.error_message = err_msg
-                sr.failure_kind = FailureKind.ENVIRONMENT
-            else:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-            sr.started_at = now
-            sr.finished_at = now
-            sr.duration_ms = 0
+    if not reason:
+        reason = f"Playwright exited with code {proc_returncode} without a complete report."
+    if "Executable doesn't exist" in reason:
+        reason = f"Playwright browser binary missing for {browser_name}. {reason}"
 
-        failed_count = 1 if step_results else 0
-        return MappingSummary(
-            run_status=RunStatus.ERROR,
-            error_message=err_msg,
-            passed_count=0,
-            failed_count=failed_count,
-            healed_count=0,
-            total_duration_ms=0,
-        )
-
-    # Edge Case F: Missing or invalid JSON report / crash before report
-    if not extracted["is_valid"]:
-        err_detail = clean_ansi(proc_stderr[:1000] if proc_stderr else proc_stdout[:1000])
-        default_err = (
-            f"Playwright test execution failed (exit code {proc_returncode}). "
-            f"No valid test report was generated: {err_detail}"
-            if err_detail else f"Playwright process exited with code {proc_returncode} without generating a test report."
-        )
-        if proc_returncode == 0 and not step_results:
-            # Empty plan completed cleanly
-            return MappingSummary(
-                run_status=RunStatus.PASSED,
-                error_message=None,
-                passed_count=0,
-                failed_count=0,
-                healed_count=0,
-                total_duration_ms=0,
-            )
-
-        for i, sr in enumerate(step_results):
-            if i == 0:
-                sr.status = StepStatus.FAILED
-                sr.error_message = default_err
-                sr.failure_kind = classify_failure_kind(default_err)
-            else:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-            sr.started_at = now
-            sr.finished_at = now
-            sr.duration_ms = 0
-
-        failed_count = 1 if step_results else 0
-        return MappingSummary(
-            run_status=RunStatus.ERROR if proc_returncode != 0 else RunStatus.FAILED,
-            error_message=default_err,
-            passed_count=0,
-            failed_count=failed_count,
-            healed_count=0,
-            total_duration_ms=0,
-        )
-
-    pw_steps = extracted["steps"]
-    test_status = extracted["test_status"]
-    top_test_error = extracted["test_error"]
-
-    # Pre-step failure check: test failed but no steps executed
-    if not pw_steps and test_status in ("failed", "timedOut", "unexpected", "interrupted") or (not pw_steps and proc_returncode != 0 and step_results):
-        err_msg = (
-            top_test_error.get("message")
-            if top_test_error
-            else (extracted["errors"][0] if extracted["errors"] else clean_ansi(proc_stderr[:1000] or "Test failed before any steps executed."))
-        )
-        stack = top_test_error.get("stack", "") if top_test_error else ""
-        for i, sr in enumerate(step_results):
-            if i == 0:
-                sr.status = StepStatus.FAILED
-                sr.error_message = err_msg
-                sr.stack_trace = stack
-                sr.failure_kind = classify_failure_kind(err_msg)
-            else:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-            sr.started_at = now
-            sr.finished_at = now
-            sr.duration_ms = 0
-
-        return MappingSummary(
-            run_status=RunStatus.FAILED,
-            error_message=err_msg,
-            passed_count=0,
-            failed_count=1 if step_results else 0,
-            healed_count=0,
-            total_duration_ms=extracted.get("test_duration_ms", 0),
-        )
-
-    # Map Playwright steps to TestSphere StepResults
-    order_to_sr = {sr.order: sr for sr in step_results}
-    mapped_sr_set = set()
-    first_failing_step_index = None
-
-    # Step-level mapping:
-    # 1. Match by extracted order if title starts with 'Step <order>:'
-    # 2. Sequential fallback for steps without order prefix
-    unmapped_pw_steps = []
-    for pw_step in pw_steps:
-        order, clean_title = parse_step_title(pw_step["title"])
-        if order is not None and order in order_to_sr and order_to_sr[order] not in mapped_sr_set:
-            target_sr = order_to_sr[order]
-            mapped_sr_set.add(target_sr)
-            _apply_step_result(target_sr, pw_step, now)
+    # Only numbered user steps can identify a plan row. Internal hooks, retry
+    # diagnostics and suite-level errors cannot establish which step ran.
+    for entry in extracted["steps"]:
+        title = entry["title"]
+        skipped = re.match(r"^Skipped step (\d+): (.*)", title, re.DOTALL)
+        order = int(skipped[1]) if skipped else parse_step_title(title)[0]
+        sr = known.get(order)
+        if sr is None or sr.status not in (None, StepStatus.PENDING, StepStatus.RUNNING):
+            continue
+        if skipped:
+            sr.status = StepStatus.SKIPPED
+            sr.logs = [skipped[2]]
+        elif entry["duration_ms"] < 0 or (
+            sr.status == StepStatus.RUNNING and not entry["error"]
+            and entry["spec_status"] in ("interrupted", "timedOut")
+        ):
+            sr.status = StepStatus.RUNNING
         else:
-            unmapped_pw_steps.append(pw_step)
+            _apply_step_result(sr, entry, now)
 
-    # Sequential fallback for any remaining pw steps
-    if unmapped_pw_steps:
-        for sr in step_results:
-            if sr not in mapped_sr_set and unmapped_pw_steps:
-                pw_step = unmapped_pw_steps.pop(0)
-                mapped_sr_set.add(sr)
-                _apply_step_result(sr, pw_step, now)
-
-    # Any plan steps that were never executed in Playwright
-    # Mark as SKIPPED, unless an interruption/timeout occurred without Playwright recording an error
-    has_any_failed_step = any(sr.status == StepStatus.FAILED for sr in mapped_sr_set)
-    unmapped_plan_steps = [sr for sr in step_results if sr not in mapped_sr_set]
-
-    if unmapped_plan_steps:
-        if has_any_failed_step:
-            # Execution halted because of an earlier step failure
-            for sr in unmapped_plan_steps:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-                sr.stack_trace = None
-                sr.duration_ms = 0
-                sr.started_at = None
-                sr.finished_at = None
-        elif test_status in ("timedOut", "interrupted") or proc_returncode != 0:
-            # Test was interrupted or timed out while executing the next step
-            first_unmapped = unmapped_plan_steps[0]
-            first_unmapped.status = StepStatus.FAILED
-            interruption_msg = (
-                top_test_error.get("message")
-                if top_test_error
-                else f"Test execution was interrupted (status: {test_status}, exit code: {proc_returncode})."
-            )
-            first_unmapped.error_message = interruption_msg
-            first_unmapped.stack_trace = top_test_error.get("stack", "") if top_test_error else ""
-            first_unmapped.failure_kind = FailureKind.TIMEOUT if test_status == "timedOut" else FailureKind.APP_ERROR
-            first_unmapped.duration_ms = 0
-            first_unmapped.started_at = now
-            first_unmapped.finished_at = now
-
-            for sr in unmapped_plan_steps[1:]:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-                sr.stack_trace = None
-                sr.duration_ms = 0
-                sr.started_at = None
-                sr.finished_at = None
-        else:
-            # Plan step not executed (e.g. unknown action type skipped in code generation)
-            for sr in unmapped_plan_steps:
-                sr.status = StepStatus.SKIPPED
-                sr.error_message = None
-                sr.stack_trace = None
-                sr.duration_ms = 0
-                sr.started_at = None
-                sr.finished_at = None
+    incomplete = False
+    for sr in step_results:
+        if sr.status == StepStatus.RUNNING:
+            sr.status = StepStatus.FAILED
+            sr.finished_at = now
+            sr.error_message = f"Step interrupted before completion. {reason}"
+            sr.failure_kind = classify_failure_kind(sr.error_message)
+        elif sr.status in (None, StepStatus.PENDING):
+            incomplete = True
+            sr.status = StepStatus.SKIPPED
+            scenario = (step_scenario_map or {}).get(sr.order, "this scenario")
+            sr.logs = [f"No execution recorded for step {sr.order} in {scenario}. {reason}"]
 
     passed_count = sum(1 for sr in step_results if sr.status == StepStatus.PASSED)
     failed_count = sum(1 for sr in step_results if sr.status == StepStatus.FAILED)
     healed_count = sum(1 for sr in step_results if sr.status == StepStatus.HEALED)
+    skipped_count = sum(1 for sr in step_results if sr.status == StepStatus.SKIPPED)
 
     # Determine final run status
-    if proc_returncode not in (0, 1) and not pw_steps:
-        run_status = RunStatus.ERROR
-        run_error = clean_ansi(proc_stderr[:1000] if proc_stderr else proc_stdout[:1000])
-    elif failed_count > 0:
+    if failed_count:
         run_status = RunStatus.FAILED
-        failing_step = next((sr for sr in step_results if sr.status == StepStatus.FAILED), None)
-        run_error = failing_step.error_message if failing_step else "Test run failed"
-    elif test_status not in (None, "passed", "expected"):
-        # Teardown failure or unexpected test status even if individual steps passed
-        run_status = RunStatus.FAILED
-        run_error = top_test_error.get("message") if top_test_error else f"Test run ended with status '{test_status}'"
+        run_error = next(sr.error_message for sr in step_results if sr.status == StepStatus.FAILED)
+    elif not step_results and not proc_returncode and not extracted["errors"]:
+        run_status, run_error = RunStatus.PASSED, None
+    elif (proc_returncode or incomplete or not extracted["is_valid"] or extracted["errors"]
+          or extracted["test_status"] not in ("passed", "expected")):
+        run_status, run_error = RunStatus.ERROR, reason
     else:
-        run_status = RunStatus.PASSED
-        run_error = None
+        run_status, run_error = RunStatus.PASSED, None
 
     return MappingSummary(
         run_status=run_status,
@@ -391,6 +287,7 @@ def map_playwright_results(
         failed_count=failed_count,
         healed_count=healed_count,
         total_duration_ms=extracted.get("test_duration_ms", 0),
+        skipped_count=skipped_count,
     )
 
 
@@ -411,3 +308,69 @@ def _apply_step_result(sr: StepResult, pw_step: Dict[str, Any], timestamp: datet
         sr.error_message = None
         sr.stack_trace = None
         sr.failure_kind = None
+
+
+def apply_step_event(sr: StepResult, event: dict) -> None:
+    """Journal entries are ordered. A terminal result survives replays and interruption."""
+    if sr.status not in (StepStatus.PENDING, StepStatus.RUNNING):
+        return
+    status = StepStatus(event["status"])
+    timestamp = datetime.fromtimestamp(event["time"] / 1000, tz=timezone.utc)
+    if status == StepStatus.RUNNING:
+        sr.started_at = timestamp
+    elif status == StepStatus.SKIPPED:
+        sr.logs = [event["message"]]
+    else:
+        sr.finished_at = timestamp
+        if sr.started_at:
+            start = sr.started_at.replace(tzinfo=timezone.utc)
+            sr.duration_ms = max(0, int((timestamp - start).total_seconds() * 1000))
+        if status == StepStatus.FAILED:
+            sr.error_message = clean_ansi(event["message"])
+            sr.stack_trace = clean_ansi(event.get("stack"))
+            sr.failure_kind = classify_failure_kind(sr.error_message)
+    sr.status = status
+
+
+def read_step_journal(path: Path, rows: dict, offset: int = 0):
+    """Ignore a final partial write. Its bytes will be read again on the next poll."""
+    changed = []
+    if path.exists():
+        with path.open("rb") as stream:
+            stream.seek(offset)
+            for line in stream:
+                if not line.endswith(b"\n"):
+                    break
+                event = json.loads(line)
+                row = rows[event["order"]]
+                apply_step_event(row, event)
+                changed.append(row)
+                offset = stream.tell()
+    return offset, changed
+
+
+def finalize_interrupted_run(run, reason: str) -> None:
+    from app.config import settings
+
+    rows = {sr.order: sr for sr in run.step_results}
+    read_step_journal(Path(settings.ARTIFACT_DIR) / run.id / "execution.jsonl", rows)
+    summary = map_playwright_results(run.step_results, None, 1, proc_stderr=reason)
+    run.status = summary.run_status
+    run.error_message = reason
+    run.finished_at = datetime.now(timezone.utc)
+    if run.started_at:
+        start = run.started_at.replace(tzinfo=timezone.utc)
+        run.duration_ms = int((run.finished_at - start).total_seconds() * 1000)
+    run.passed_steps = summary.passed_count
+    run.failed_steps = summary.failed_count
+
+
+def reconcile_expired_run(run) -> None:
+    """A killed worker cannot commit a terminal state. Recover on the next run read."""
+    if run.status != RunStatus.RUNNING or not run.started_at:
+        return
+    from app.workers.celery_app import celery_app
+
+    elapsed = datetime.now(timezone.utc) - run.started_at.replace(tzinfo=timezone.utc)
+    if elapsed.total_seconds() > celery_app.conf.task_time_limit:
+        finalize_interrupted_run(run, "Worker stopped reporting before its hard execution deadline.")

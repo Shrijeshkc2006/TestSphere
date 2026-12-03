@@ -162,7 +162,7 @@ export default function SettingsPage() {
             {[
               ['Application', 'TestSphere'],
               ['API & Server', 'FastAPI · SQLAlchemy ORM · Uvicorn'],
-              ['Plan generation', 'Gemini · deterministic fallback'],
+              ['Plan generation', 'Groq (primary) · Gemini (optional) · deterministic fallback'],
               ['Browser testing', 'Playwright'],
               ['Task Pipeline', 'Celery Workers · Redis Broker (Optional)'],
             ].map(([k, v]) => (
