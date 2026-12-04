@@ -61,14 +61,61 @@ _LANG_BY_EXT = {
 
 _CODE_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".vue", ".svelte", ".astro", ".html", ".htm"}
 
-_ROUTE_JSX_RE = re.compile(
-    r"<Route\b[^>]*path\s*=\s*[\"'`]([^\"'`]+)[\"'`][^>]*(?:element\s*=\s*\{[^}]*<([A-Za-z0-9_$.]+)|component\s*=\s*\{([A-Za-z0-9_$.]+))?",
-    re.DOTALL,
-)
-_ROUTER_OBJ_RE = re.compile(
-    r"\{\s*path\s*:\s*[\"'`]([^\"'`]+)[\"'`][^}]*(?:element\s*:\s*<([A-Za-z0-9_$.]+)|Component\s*:\s*([A-Za-z0-9_$.]+))?",
-    re.DOTALL,
-)
+_ROUTE_TAG = re.compile(r"</Route\s*>|<Route\b((?:[^>{]|\{(?:[^{}]|\{[^{}]*\})*\})*)>", re.S)
+_ROUTER_OBJ_RE = re.compile(r"""\{\s*path\s*:\s*["'`]([^"'`]+)["'`][^{}]*?(?:element\s*:\s*<([\w$.]+)|Component\s*:\s*([\w$.]+))""")
+
+
+def _control_contracts(content):
+    """Inspect attributed JSX event handlers. A greater-than inside an arrow is not a tag end."""
+    contracts = {}
+    query_keys = set(re.findall(r"""\.set\(\s*['"]([\w-]+)['"]""", content)) if "URLSearchParams" in content else set()
+    for match in re.finditer(r"<(?:input|select|button|textarea|form)\b", content):
+        depth, quote = 0, None
+        for i in range(match.end(), min(len(content), match.end()+6000)):
+            ch = content[i]
+            if quote:
+                if ch == quote and content[i-1] != "\\":
+                    quote = None
+            elif ch in ("'", '"', chr(96)):
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            elif ch == ">" and not depth:
+                attrs = content[match.end():i]
+                tid = _TESTID_LITERAL_RE.search(attrs)
+                events = re.findall(r"\b(on(?:Change|Click|Submit|Input))\s*=", attrs)
+                if tid and events:
+                    keys = set(re.findall(r"[{,]\s*(\w+)\s*:", attrs))
+                    contracts[tid[1]] = {"events": events, "query_keys_in_handler": sorted(query_keys & keys),
+                                         "source_line": content.count("\n", 0, match.start())+1}
+                break
+    return contracts
+
+
+def _jsx_routes(content):
+    parents = [("", [])]
+    for tag in _ROUTE_TAG.finditer(content):
+        attrs = tag.group(1)
+        if attrs is None:
+            if len(parents) > 1:
+                parents.pop()
+            continue
+        match = re.search(r"""\bpath\s*=\s*["']([^"']+)["']""", attrs)
+        path, guards = parents[-1]
+        if match:
+            value = match[1]
+            path = value if value.startswith("/") else path.rstrip("/") + "/" + value
+        names = re.findall(r"<([A-Z][\w.]*)\b", attrs)
+        wrappers = guards + [name for name in names if re.search("Guard|Protected|Require", name)]
+        if "requireAdmin" in attrs:
+            wrappers = wrappers + ["requireAdmin"]
+        if match or re.search(r"\bindex\b", attrs):
+            yield path or "/", names[-1] if names else None, wrappers
+        if not attrs.rstrip().endswith("/"):
+            parents.append((path, wrappers))
+
 _TESTID_LITERAL_RE = re.compile(r"""data-testid\s*=\s*["']([A-Za-z0-9_.:-]+)["']""")
 _TESTID_TEMPLATE_RE = re.compile(r"""data-testid\s*=\s*\{`([^`]+)`\}""")
 _LINK_TO_RE = re.compile(r"""<(?:Link|NavLink)\b[^>]*to\s*=\s*["']([^"']+)["']""")
@@ -87,8 +134,18 @@ _EXPRESS_USE_RE = re.compile(
     r"""(?:app|router)\.use\(\s*["']([^"']+)["']\s*,\s*([A-Za-z0-9_]+)\s*\)"""
 )
 _EXPRESS_ROUTER_AUTH_RE = re.compile(
-    r"""(?:router|app)\.use\([^)]*\b(auth\w*|authenticate\w*|requireAuth\w*|requireAdmin\w*|verifyToken|protect)\b"""
+    r"""\b(router|app)\.use\(\s*(?:["']([^"']*)["']\s*,\s*)?"""
+    r"""(auth|authenticate|requireAuth|requireAdmin|verifyToken|protect)(?=\s*[,)])"""
 )
+
+
+def _express_guards_before(source, router, path):
+    guards = []
+    for owner, prefix, guard in _EXPRESS_ROUTER_AUTH_RE.findall(source):
+        root = prefix.rstrip("/")
+        if owner == router and (not root or path == root or path.startswith(root + "/")):
+            guards.append(guard)
+    return guards
 _EXPRESS_ROUTE_RE = re.compile(
     r"""\b(app|router)\.(get|post|put|patch|delete|options|head)\(\s*["']([^"']+)["']([^\n)]*(?:\n[^\n)]{0,160}){0,3})""",
     re.IGNORECASE,
@@ -472,25 +529,33 @@ def analyze_source_directory(
             model_names_in_file = {m.group(1) for m in _PRISMA_MODEL_RE.finditer(content)}
             for m in _PRISMA_MODEL_RE.finditer(content):
                 fields: List[str] = []
+                constraints = []
                 relationships: List[Dict[str, str]] = []
                 for ln in m.group(2).splitlines():
                     s = ln.strip()
+                    if s.startswith(("@@unique", "@@id")):
+                        constraints.append(s[:180])
                     if not s or s.startswith(("//", "@@")):
                         continue
                     parts = s.split()
                     if len(parts) >= 2:
                         fname, ftype = parts[0], parts[1]
                         fields.append(fname)
+                        if "@unique" in s or "@id" in s:
+                            constraints.append(fname + (" primary key" if "@id" in s else " unique"))
                         clean_type = ftype.rstrip("[]?")
                         if clean_type in model_names_in_file and clean_type != m.group(1):
                             relationships.append({
                                 "field": fname,
                                 "target_model": clean_type,
                                 "kind": "many" if ftype.endswith("[]") else "relation",
+                                "constraint": s[s.index("@relation"):][:220] if "@relation" in s else None,
                             })
                 db_models.append({
                     "name": m.group(1),
                     "orm": "Prisma",
+                    "constraints": constraints,
+                    "provider": next(iter(re.findall(r'datasource\s+\w+\s*\{[^}]*?provider\s*=\s*"([\w]+)"', content)), None),
                     "source_file": rel,
                     "fields": fields[:25],
                     "relationships": relationships,
@@ -659,7 +724,7 @@ def analyze_source_directory(
                     stem = Path(imp_path).stem.lower()
                     express_import_map[var_name] = stem
 
-            router_level_auth = sorted(set(_EXPRESS_ROUTER_AUTH_RE.findall(content)))
+
 
             for use_m in _EXPRESS_USE_RE.finditer(content):
                 mount_path, handler_var = use_m.group(1), use_m.group(2)
@@ -669,19 +734,33 @@ def analyze_source_directory(
 
             file_stem = fpath.stem.lower()
             guessed_prefix = express_mounts.get(file_stem, "")
-            for er_m in _EXPRESS_ROUTE_RE.finditer(content):
+            route_matches = list(_EXPRESS_ROUTE_RE.finditer(content))
+            for index, er_m in enumerate(route_matches):
                 obj_name, meth, route_path, tail_sig = (
                     er_m.group(1), er_m.group(2).upper(), er_m.group(3), er_m.group(4) or ""
                 )
                 prefix = guessed_prefix if obj_name == "router" else ""
                 full_path = _join_route_prefix(prefix, route_path)
-                inline_auth = sorted(set(_AUTH_HINT_RE.findall(tail_sig)))
-                combined_auth = sorted(set(inline_auth + router_level_auth))
+                end = route_matches[index+1].start() if index+1 < len(route_matches) else len(content)
+                body = content[er_m.start():end]
+                head = re.split(r"\basync\b|=>|\bfunction\b", body, maxsplit=1)[0]
+                inline_auth = _AUTH_HINT_RE.findall(head)
+                combined_auth = sorted(set(inline_auth + _express_guards_before(content[:er_m.start()], obj_name, route_path)))
+                direct_models = sorted(set(_PRISMA_QUERY_RE.findall(body)))
+                named_handler = re.search(r",\s*([A-Za-z_$][\w$.]*)\s*\)\s*;", head)
+                schemas = sorted(set(re.findall(r"\b(?:validate\(\s*|)(\w+Schema)\b", body)))
+                ownership = re.search(r"\b(\w+(?:Id|_id))\s*:\s*req\.user\.(\w+)", body)
                 raw_backend_endpoints.append({
                     "method": meth,
                     "path": full_path,
                     "source_file": rel,
                     "framework": "Express",
+                    "handler": named_handler[1] if named_handler else f"{rel}:{content.count(chr(10),0,er_m.start())+1}",
+                    "direct_models": direct_models,
+                    "contract": {"schema_references": schemas,
+                                 "request_fields": sorted(set(re.findall(r"req\.(?:body|query|params)\.(\w+)", body))),
+                                 "response_statuses": sorted(set(re.findall(r"res\.status\((\d+)\)", body))),
+                                 "ownership_filter": ownership[0] if ownership else None},
                     "raw_path": route_path,
                     "prefix_inferred": bool(prefix),
                     "auth_required": bool(combined_auth),
@@ -722,9 +801,7 @@ def analyze_source_directory(
                     file_api_calls[rel].append(rec)
 
             # React Router / declarative routes
-            for r_m in _ROUTE_JSX_RE.finditer(content):
-                r_path = r_m.group(1).strip()
-                comp = (r_m.group(2) or r_m.group(3) or "").strip() or None
+            for r_path, comp, guards in _jsx_routes(content):
                 if (r_path, rel) not in seen_routes:
                     seen_routes.add((r_path, rel))
                     routes.append({
@@ -732,6 +809,7 @@ def analyze_source_directory(
                         "component": comp,
                         "source_file": rel,
                         "source": "static_router",
+                        "guard_evidence": guards,
                         "dynamic": ":" in r_path or "*" in r_path,
                     })
             for ro_m in _ROUTER_OBJ_RE.finditer(content):
@@ -827,6 +905,7 @@ def analyze_source_directory(
                     "dynamic_testid_patterns": comp_dyn_testids,
                     "has_form": has_form,
                     "interactive_count": len(local_elements),
+                    "control_contracts": _control_contracts(content),
                     "elements": local_elements,
                     "parent_components": [],
                     "child_components": [],
@@ -901,17 +980,15 @@ def analyze_source_directory(
             rel_models: Set[str] = set(file_prisma_models.get(src_file, set())) | set(file_py_models.get(src_file, set()))
             for imp in file_imports.get(src_file, []):
                 rel_models |= file_prisma_models.get(imp, set()) | file_py_models.get(imp, set())
-            # Heuristic path stem model hint only if an exact model name matches a path segment
-            path_segments = {seg.lower().rstrip("s") for seg in path.split("/") if seg and not seg.startswith((":", "{"))}
-            for mod_low, mod_canon in model_name_lookup.items():
-                if mod_low in path_segments:
-                    rel_models.add(mod_canon)
-
+            if "direct_models" in ep:
+                rel_models = {model_name_lookup.get(m.lower(), m[:1].upper()+m[1:]) for m in ep["direct_models"]}
             resolved_endpoints.append({
                 "method": ep["method"],
                 "path": path,
                 "source_file": src_file,
                 "framework": ep["framework"],
+                "handler": ep.get("handler"),
+                "contract": ep.get("contract", {}),
                 "source": "backend_route",
                 "auth_required": bool(ep.get("auth_required")),
                 "auth_middlewares": ep.get("auth_middlewares") or [],

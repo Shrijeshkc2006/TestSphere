@@ -429,6 +429,10 @@ export default function RunDetailPage() {
         {isActive && <p role="status" className="generation-status"><Spinner size="sm"/>{connected?'Live stream connected':'Checking execution status'}</p>}
         {events.length>0 && <section className="event-console" aria-label="Execution events"><h2>Execution events</h2>{events.slice(-6).map((ev,i)=><div key={i}><time>{ev.time}</time><span>{ev.title || ev.type}</span><strong>{ev.status}</strong></div>)}</section>}
         <dl className="ledger-stats report-stats">{[['Steps',total],['Passed',passed],['Failed',failed],['Skipped',skipped],['Healed',healed],['Pass rate',total?passRate+'%':'—'],['Duration',msToHuman(run?.duration_ms)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        {run?.verification && <section aria-label="Functional verification">
+          <h2>Functional assertions</h2>
+          <p>{run.verification.functional_assertions_passed} passed · {run.verification.functional_assertions_failed} failed · {run.verification.navigation_passed} successful navigations</p>
+        </section>}
         {/* Global Error Banner */}
         {run?.error_message && (
           <Alert type="error" style={{ marginBottom: 16 }}>

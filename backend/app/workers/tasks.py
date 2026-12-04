@@ -208,7 +208,8 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
                 return resolve_execution_url(step_val)
             return step_val
 
-        scenario_meta = extract_step_scenario_mapping(_load_plan_metadata(plan.id))
+        plan_metadata = _load_plan_metadata(plan.id)
+        scenario_meta = extract_step_scenario_mapping(plan_metadata)
 
         step_dicts = [
             {
@@ -437,6 +438,11 @@ module.exports = defineConfig({{
                     for sr in step_results
                 ],
             }
+
+            quality = (plan_metadata.get("execution_metadata") or {}).get("plan_quality")
+            if quality:
+                from app.services.plan_quality import execution_metrics
+                run_dict["verification"] = execution_metrics(steps, step_results, quality)
 
             report_paths = await save_reports(run_dict, os.path.abspath(settings.ARTIFACT_DIR), run_id)
 

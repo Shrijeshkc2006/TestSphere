@@ -1302,6 +1302,12 @@ export default function ProjectAnalysisReportPage() {
             {/* 7. FEATURES */}
             {tab === 'features' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {data.testing_recommendations?.length > 0 && <details className="card">
+                  <summary>Prioritized testing opportunities ({data.testing_recommendations.length})</summary>
+                  <ol>{data.testing_recommendations.map((entry, i) => <li key={i}>
+                    <strong>{entry.feature} · {entry.priority}</strong> {entry.objective}. {entry.expected} <code>{entry.evidence}</code>
+                  </li>)}</ol>
+                </details>}
                 <div className="card">
                   <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
                     <h3 style={{ fontSize: '0.9375rem', fontWeight: 600 }}>
@@ -1353,6 +1359,13 @@ export default function ProjectAnalysisReportPage() {
                             )}
                           </div>
 
+                          {!!f.actions?.length && <details>
+                            <summary>Controls, workflows and testing opportunities</summary>
+                            <p>{f.description}</p>
+                            {f.actions.map(a => <p key={a.evidence}><code>{a.route}</code> {a.section} {a.control} <code>{a.selector}</code> {a.component}</p>)}
+                            {f.workflows?.map(w => <p key={w.from+w.via}>{w.from} → {w.label} → {w.to}</p>)}
+                            {f.opportunities?.map((o,i) => <p key={i}>{o.category} · {o.objective} · {o.expected}</p>)}
+                          </details>}
                           {f.gaps?.length > 0 && (
                             <div className="mb-2">
                               <div className="text-xs" style={{ color: 'var(--warning)' }}>Unverified / Gaps</div>

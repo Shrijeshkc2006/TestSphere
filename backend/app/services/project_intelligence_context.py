@@ -450,6 +450,23 @@ def select_relevant_project_intelligence(
             output_lines.extend(admitted_for_sec)
             used_tokens = temp_tokens
 
+    from app.services.feature_strategy import build_strategy
+    strategy = build_strategy(analysis_data, requirements)
+    pairs = []
+    for scenario in strategy[:3]:
+        if not scenario["controls"] and not scenario["transitions"]:
+            continue
+        links = [f"{w['from']} via {w['via']} -> {w['to']} (observed headings: {', '.join(w.get('destination_headings', [])[:1])})" for w in scenario["transitions"][:2]]
+        controls = [f"{a['route']} {a['selector']}" for a in scenario["controls"][:2]]
+        line = (f"{scenario['name']} | requirement terms {', '.join(scenario['matches'])} | "
+                f"observed controls {', '.join(controls)} | navigation {'; '.join(links)} | "
+                f"candidate checks {', '.join(o['objective'] for o in scenario['opportunities'][:2])} | "
+                f"source/API context {', '.join(scenario['apis'][:2]+scenario['models'][:2])} | "
+                f"preconditions {', '.join(scenario['preconditions']) or 'anonymous evidence only'}")
+        pairs.append((scenario, line))
+    inc_counts["strategies"] = 0
+    _admit_section("LOCAL TEST STRATEGY (verify the destination or resulting state)", pairs, "strategies", 3)
+
     # Tier 1 (Highest priority): Verified UI Elements & Scoped Selectors
     el_pairs = []
     for el in candidate_elements:

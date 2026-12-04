@@ -401,6 +401,14 @@ export default function PlanDetailPage() {
       <div className="page-content" style={{ maxWidth: 980 }}>
         {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
+        {plan.execution_metadata?.plan_quality && <section className="card" style={{padding: 16}}>
+          <h2>Plan quality</h2>
+          <p>{plan.execution_metadata.plan_quality.metrics.cases_with_assertions} of {plan.execution_metadata.plan_quality.metrics.cases} cases contain an outcome assertion.</p>
+          {plan.execution_metadata.plan_quality.issues.length > 0 && <details>
+            <summary>Review {plan.execution_metadata.plan_quality.issues.length} quality findings</summary>
+            <ul>{plan.execution_metadata.plan_quality.issues.map((issue,i) => <li key={i}>{issue.case} {issue.step && `· step ${issue.step}`} · {issue.message}</li>)}</ul>
+          </details>}
+        </section>}
         {/* Requirements Card */}
         {plan?.requirements && (
           <div className="card mb-4" style={{ padding: '14px 18px' }}>

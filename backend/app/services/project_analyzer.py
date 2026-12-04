@@ -66,7 +66,7 @@ def _build_source_dom_mapping(
     components = static_data.get("ui_components") or []
     pages = live_data.get("pages") or []
 
-    testid_to_comp: Dict[str, Dict[str, Any]] = {}
+    testid_to_comp = defaultdict(list)
     dyn_patterns_to_comp: List[Tuple[str, Dict[str, Any]]] = []
     comp_by_name_route: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
@@ -80,7 +80,7 @@ def _build_source_dom_mapping(
             "child_components": [c.get("name") for c in (comp.get("child_components") or []) if c.get("name")],
         }
         for tid in comp.get("testids") or []:
-            testid_to_comp.setdefault(tid, src_info)
+            testid_to_comp[tid].append(src_info)
         for pat in comp.get("dynamic_testid_patterns") or []:
             dyn_patterns_to_comp.append((pat, src_info))
         for rt in src_info["routes"]:
@@ -106,21 +106,21 @@ def _build_source_dom_mapping(
 
             # 1. Exact data-testid match in source component
             if tid and tid in testid_to_comp:
-                src_match = testid_to_comp[tid]
-                route_confirmed = any(_route_matches_pattern(sr, page_route) or _norm_route(sr).lower() == page_route.lower() for sr in src_match["routes"])
-                confidence = 0.96 if route_confirmed else 0.88
-                match_reason = f"Exact data-testid '{tid}' defined in {src_match['source_file']}"
-            # 2. Dynamic template data-testid match (e.g. `product-card-*`)
+                candidates = testid_to_comp[tid]
+                local = [c for c in candidates if any(_route_matches_pattern(r, page_route) for r in c["routes"])]
+                matches = local or candidates
+                if len(matches) == 1:
+                    src_match = matches[0]
+                    confidence = .96 if local else .85
+                    match_reason = f"Source test ID '{tid}' in {src_match['source_file']}"
             elif tid:
-                for pat, sinfo in dyn_patterns_to_comp:
-                    if fnmatch.fnmatch(tid, pat):
-                        src_match = sinfo
-                        confidence = 0.86
-                        match_reason = f"Dynamic data-testid pattern '{pat}' matched runtime '{tid}' in {sinfo['source_file']}"
-                        break
-
+                candidates = {c["component_id"]: c for pat,c in dyn_patterns_to_comp if fnmatch.fnmatch(tid, pat)}
+                if len(candidates) == 1:
+                    src_match = next(iter(candidates.values()))
+                    confidence = .86
+                    match_reason = f"Source template matches '{tid}' in {src_match['source_file']}"
             # 3. Verified accessible label/placeholder match scoped carefully to route components
-            if not src_match:
+            if not src_match and not tid:
                 el_label = (el.get("accessible_name") or el.get("text") or el.get("placeholder") or "").strip().lower()
                 if el_label and len(el_label) >= 2:
                     for sel_static in static_data.get("ui_elements") or []:
@@ -231,7 +231,8 @@ def _build_source_dom_mapping(
     unmatched_selectors: List[Dict[str, Any]] = []
     for stid in static_data.get("static_testids") or []:
         if stid not in observed_testids:
-            sinfo = testid_to_comp.get(stid)
+            candidates = testid_to_comp.get(stid, [])
+            sinfo = candidates[0] if len(candidates) == 1 else None
             unmatched_selectors.append({
                 "selector": f'[data-testid="{stid}"]',
                 "strategy": "data-testid",
@@ -268,7 +269,7 @@ def _build_source_dom_mapping(
                 "reason": "Dynamic template pattern not observed in visited runtime pages.",
             })
 
-    selectors_out = selector_inventory[:600]
+    selectors_out = selector_inventory
     unique_global_list = [s for s in selectors_out if s["tier"] == "unique_global"]
     scoped_unique_list = [s for s in selectors_out if s["tier"] == "scoped_unique"]
     ambiguous_list = [s for s in selectors_out if s["tier"] == "ambiguous"]
@@ -283,7 +284,7 @@ def _build_source_dom_mapping(
         "weak_count": len(weak_list),
         "unmatched_count": len(unmatched_selectors),
         "unmatched": unmatched_selectors[:200],
-        "source_to_dom_links": mappings[:300],
+        "source_to_dom_links": mappings,
         "comp_live_routes": {k: sorted(v) for k, v in comp_live_routes.items()},
         "comp_live_elements_count": dict(comp_live_elements_count),
     }
@@ -348,9 +349,10 @@ def _merge_routes_section(
             "static_source": matched_static.get("source_file") if matched_static else None,
             "static_pattern": matched_static.get("path") if matched_static else None,
             "component": matched_static.get("component") if matched_static else None,
+            "guard_evidence": (matched_static or {}).get("guard_evidence", []),
             "connected_components": connected_comps,
             "live_explored": acc_status in ("explored", "partial", "auth_required"),
-            "auth_restricted": acc_status == "auth_required",
+            "auth_restricted": acc_status in ("auth_required","role_restricted"),
             "element_count": len(p.get("elements") or []),
             "unique_selector_count": sum(1 for s in route_sels if s["is_unique"]),
             "ambiguous_selector_count": sum(1 for s in route_sels if not s["is_unique"]),
@@ -377,6 +379,7 @@ def _merge_routes_section(
             "final_route": matched_sample.get("final_route") if matched_sample else None,
             "http_status": matched_sample.get("http_status") if matched_sample else None,
             "accessibility_status": (
+                matched_sample.get("accessibility_status") if matched_sample and matched_sample.get("accessibility_status") not in ("explored","partial") else
                 f"explored_via_sample ({matched_sample.get('requested_route')})"
                 if matched_sample else "static_only_unvisited"
             ),
@@ -398,6 +401,7 @@ def _merge_routes_section(
             "api_calls": [],
             "console_errors": [],
             "dynamic_route": bool(sr.get("dynamic")),
+            "guard_evidence": sr.get("guard_evidence", []),
             "sample_url_explored": matched_sample.get("requested_route") if matched_sample else None,
         })
 
@@ -470,6 +474,9 @@ def _merge_api_inventory(
             elif obs_status is not None and obs_status >= 400:
                 ver_status = "failed_live"
                 ev = f"Observed {meth} {raw_path} returning HTTP {obs_status} during live crawl."
+            elif obs_status is None or not 200 <= obs_status < 300:
+                ver_status = "observed_live"
+                ev = f"Observed {meth} {raw_path} without a successful response."
             else:
                 ver_status = "verified_live"
                 triggered = sorted({r.get("triggered_on", "/") for r in obs_matches if r.get("triggered_on")})
@@ -488,6 +495,12 @@ def _merge_api_inventory(
             "path": raw_path,
             "source_file": ep.get("source_file"),
             "framework": ep.get("framework"),
+            "handler": ep.get("handler"),
+            "contract": ep.get("contract", {}),
+            "path_parameters": re.findall(r"[:{]([\w]+)", raw_path),
+            "source_discovered": ep.get("source") == "backend_route",
+            "caller_identified": bool(ep.get("frontend_callers")),
+            "safe_request_succeeded": meth in ("GET","HEAD","OPTIONS") and any(isinstance(r.get("status"), int) and 200 <= r["status"] < 300 for r in obs_matches),
             "source": ep.get("source"),
             "auth_required": is_auth_required,
             "auth_middlewares": ep.get("auth_middlewares") or [],
@@ -547,136 +560,12 @@ def _merge_api_inventory(
     }
 
 
-def _build_feature_inventory(
-    routes_combined: List[Dict[str, Any]],
-    components: List[Dict[str, Any]],
-    live_elements: List[Dict[str, Any]],
-    select_controls: List[Dict[str, Any]],
-    api_endpoints: List[Dict[str, Any]],
-    db_models: List[Dict[str, Any]],
-    auth_signals: List[str],
-) -> List[Dict[str, Any]]:
-    """
-    Build confirmed vs inferred features from multi-layer evidence (routes + components +
-    live controls + APIs + DB models). Never confirms a feature from keywords alone.
-    """
-    feature_specs = [
-        ("auth", "Authentication & User Accounts", ["login", "register", "auth", "forgot-password", "password", "session", "token"]),
-        ("catalog", "Product Catalog & Category Browsing", ["product", "catalog", "category", "categories", "bestseller", "featured"]),
-        ("search_sort", "Search, Filtering & Sorting", ["search", "filter", "sort", "query", "category-filter", "sort-dropdown"]),
-        ("product_detail", "Product Detail & Reviews", ["productdetail", "review", "rating", "/products/:id", "add to cart", "stock"]),
-        ("cart", "Shopping Cart Management", ["cart", "basket", "quantity", "subtotal", "remove from cart"]),
-        ("checkout", "Checkout & Payments", ["checkout", "shipping", "payment", "place order"]),
-        ("orders", "Order History & Tracking", ["order", "orders", "orderitem", "tracking", "status"]),
-        ("wishlist", "Wishlist & Saved Items", ["wishlist", "favorite", "saved"]),
-        ("account", "User Account & Addresses", ["account", "profile", "address", "addresses"]),
-        ("admin", "Admin Dashboard & Management", ["admin", "manage", "dashboard", "inventory", "create product"]),
-        ("info", "Support, Contact & Informational Pages", ["contact", "about", "faq", "help"]),
-    ]
-
-    features: List[Dict[str, Any]] = []
-    for fid, fname, keywords in feature_specs:
-        rel_routes = [
-            r for r in routes_combined
-            if any(kw in (r.get("route") or "").lower() or kw in (r.get("static_source") or "").lower() for kw in keywords)
-        ]
-        rel_comps = [
-            c for c in components
-            if any(
-                kw in (c.get("name") or "").lower() or kw in (c.get("source_file") or "").lower()
-                or any(kw in r.lower() for r in (c.get("routes") or []))
-                for kw in keywords
-            )
-        ]
-        rel_apis = [
-            ep for ep in api_endpoints
-            if any(kw in (ep.get("path") or "").lower() or kw in (ep.get("source_file") or "").lower() for kw in keywords)
-        ]
-        rel_models = [
-            m for m in db_models
-            if any(kw in (m.get("name") or "").lower() or any(kw in f.lower() for f in (m.get("fields") or [])) for kw in keywords)
-        ]
-        rel_live_elems = [
-            el for el in live_elements
-            if any(
-                kw in (el.get("page_route") or "").lower()
-                or kw in (el.get("accessible_name") or "").lower()
-                or kw in (el.get("data_testid") or "").lower()
-                for kw in keywords
-            )
-        ]
-
-        if not rel_routes and not rel_apis and not rel_models and not rel_comps:
-            continue
-
-        evidence: List[str] = []
-        gaps: List[str] = []
-
-        if rel_routes:
-            explored_rt = [r["route"] for r in rel_routes if r.get("accessibility_status") in ("explored", "partial") or str(r.get("accessibility_status", "")).startswith("explored")]
-            auth_rt = [r["route"] for r in rel_routes if r.get("auth_restricted")]
-            unvisited_rt = [r["route"] for r in rel_routes if r.get("accessibility_status") == "static_only_unvisited"]
-            if explored_rt:
-                evidence.append(f"Explored accessible route(s): {', '.join(explored_rt[:4])}")
-            if auth_rt:
-                gaps.append(f"Route(s) require authentication during anonymous crawl: {', '.join(auth_rt[:4])}")
-            if unvisited_rt:
-                gaps.append(f"Static route(s) not directly explored: {', '.join(unvisited_rt[:4])}")
-        if rel_comps:
-            evidence.append(f"Source component(s): {', '.join(c['name'] for c in rel_comps[:4])}")
-        if rel_live_elems:
-            evidence.append(f"Observed {len(rel_live_elems)} live interactive UI control(s) on rendered routes.")
-        if fid == "search_sort" and select_controls:
-            evidence.append(f"Inspected {len(select_controls)} live <select> sort/filter control(s).")
-        live_apis = [a for a in rel_apis if a.get("verification_status") == "verified_live"]
-        if live_apis:
-            evidence.append(f"Live verified API(s): {', '.join(a['method'] + ' ' + a['path'] for a in live_apis[:3])}")
-        elif rel_apis:
-            evidence.append(f"Static API definition(s): {', '.join(a['method'] + ' ' + a['path'] for a in rel_apis[:3])}")
-            gaps.append("Endpoints were identified in source code but not exercised in read-only discovery.")
-        if rel_models:
-            evidence.append(f"Database model(s): {', '.join(m['name'] for m in rel_models[:4])}")
-        if fid == "auth" and auth_signals:
-            evidence.append(auth_signals[0])
-
-        # Determine confirmed vs inferred strictly from multi-layer proof (never keyword-only)
-        has_live_dom_or_api = bool(rel_live_elems or live_apis or any(r.get("accessibility_status") == "explored" and r.get("element_count", 0) > 0 for r in rel_routes))
-        has_static_structure = bool(rel_routes or rel_apis or rel_comps or rel_models)
-
-        if has_live_dom_or_api and has_static_structure and not (all(r.get("auth_restricted") for r in rel_routes) and rel_routes):
-            status = "confirmed"
-            conf = min(0.98, 0.72 + (0.08 if live_apis else 0.0) + (0.08 if rel_live_elems else 0.0) + (0.05 if rel_models else 0.0) + (0.05 if rel_comps else 0.0))
-        else:
-            status = "inferred"
-            conf = min(0.68, 0.35 + (0.12 if rel_routes else 0.0) + (0.10 if rel_apis else 0.0) + (0.08 if rel_models else 0.0))
-
-        # Tag related APIs with feature back-reference cleanly
-        for api_ep in rel_apis:
-            if fname not in api_ep["related_features"]:
-                api_ep["related_features"].append(fname)
-
-        features.append({
-            "feature_id": f"feat:{fid}",
-            "name": fname,
-            "status": status,
-            "confidence": round(conf, 2),
-            "confidence_tier": "high" if conf >= 0.8 else ("medium" if conf >= 0.5 else "low"),
-            "related_routes": [r["route"] for r in rel_routes[:10]],
-            "related_components": [c["name"] for c in rel_comps[:10]],
-            "related_apis": [f"{a['method']} {a['path']}" for a in rel_apis[:12]],
-            "related_db_models": [m["name"] for m in rel_models[:6]],
-            "evidence": evidence,
-            "gaps": gaps,
-        })
-
-    return features
-
-
 async def run_local_project_analysis(
     zip_path: str,
     zip_filename: str,
     target_url: str,
     project_name_override: Optional[str] = None,
+    *, imported_review_evidence=(),
 ) -> Dict[str, Any]:
     """
     Execute complete local static + read-only live Playwright project analysis
@@ -691,14 +580,7 @@ async def run_local_project_analysis(
     finally:
         shutil.rmtree(extract_root, ignore_errors=True)
 
-    # Prioritize core non-dynamic routes across catalog, auth, cart, checkout, account, orders, admin
-    priority_order = ("/", "/products", "/search", "/cart", "/wishlist", "/login", "/register", "/checkout", "/orders", "/account", "/profile", "/addresses", "/admin", "/contact", "/about")
-    all_non_dyn = [r["path"] for r in (static_data.get("routes") or []) if r.get("path") and not r.get("dynamic")]
-    prioritized_candidates: List[str] = [p for p in priority_order if p in all_non_dyn or p == "/"]
-    for rp in all_non_dyn:
-        if rp not in prioritized_candidates:
-            prioritized_candidates.append(rp)
-
+    prioritized_candidates = list(dict.fromkeys(["/", *(r["path"] for r in static_data.get("routes", []) if r.get("path"))]))
     live_data = await explore_live_app(target_url=target_url, candidate_routes=prioritized_candidates, max_pages=20)
     match_validation = validate_zip_url_match(static_data, live_data)
     dom_mapping = _build_source_dom_mapping(static_data, live_data)
@@ -721,6 +603,7 @@ async def run_local_project_analysis(
             "testids": comp.get("testids") or [],
             "dynamic_testid_patterns": comp.get("dynamic_testid_patterns") or [],
             "has_form": bool(comp.get("has_form")),
+            "control_contracts": comp.get("control_contracts", {}),
             "static_element_count": comp.get("interactive_count", 0),
             "live_element_count": comp_live_el_counts.get(cid, 0),
         })
@@ -771,15 +654,9 @@ async def run_local_project_analysis(
                 })
 
     db_models = static_data.get("db_models") or []
-    features = _build_feature_inventory(
-        routes_combined=pages_and_routes["combined"],
-        components=enriched_components,
-        live_elements=live_elements_flat,
-        select_controls=select_controls,
-        api_endpoints=api_inventory["endpoints"],
-        db_models=db_models,
-        auth_signals=static_data.get("auth_signals") or [],
-    )
+    from app.services.feature_strategy import discover_features
+    features = discover_features(pages_and_routes["combined"], enriched_components,
+                                 live_elements_flat, api_inventory["endpoints"])
 
     # Enrich Database inventory with connected APIs & Features
     enriched_db_models: List[Dict[str, Any]] = []
@@ -791,6 +668,8 @@ async def run_local_project_analysis(
             "model_id": f"model:{mname}",
             "name": mname,
             "orm": m.get("orm"),
+            "provider": m.get("provider"),
+            "constraints": m.get("constraints", []),
             "source_file": m.get("source_file"),
             "fields": m.get("fields") or [],
             "relationships": m.get("relationships") or [],
@@ -881,7 +760,7 @@ async def run_local_project_analysis(
         "ui_element_inventory": {
             "static_components": static_data.get("ui_components") or [],
             "static_elements": static_data.get("ui_elements") or [],
-            "live_elements": live_elements_flat[:450],
+            "live_elements": live_elements_flat,
             "select_controls": select_controls,
         },
         "selector_inventory": {
@@ -914,7 +793,7 @@ async def run_local_project_analysis(
         },
         "metadata": {
             "schema_version": "2.0.0",
-            "analyzer_version": "2.0.0",
+            "analyzer_version": "2.1.0",
             "mode": "local_static_and_playwright",
             "ai_calls_used": 0,
             "read_only_enforced": True,
@@ -923,4 +802,18 @@ async def run_local_project_analysis(
         },
     }
 
+    recommendations = []
+    for f in features:
+        for opportunity in f["opportunities"]:
+            recommendations.append({"feature": f["name"], **opportunity,
+                "priority": "high" if opportunity["category"] in ("boundary", "access policy review") else "normal"})
+    report_data["testing_recommendations"] = sorted(recommendations, key=lambda r: r["priority"] != "high")
+    report_data["overview"]["available_workflows"] = [f["name"] for f in features if f["status"] == "confirmed"]
+    report_data["metadata"]["blocked_mutations"] = live_data.get("blocked_mutations", 0)
+    import hashlib
+    from app.services.security_review import security_review
+    with open(zip_path, "rb") as archive:
+        digest = hashlib.file_digest(archive, "sha256").hexdigest()
+    report_data["security_review"] = security_review(report_data, digest, imported_review_evidence)
+    report_data["overview"]["database_technologies"] = sorted({m["provider"] for m in enriched_db_models if m.get("provider")})
     return report_data

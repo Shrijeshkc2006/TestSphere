@@ -58,15 +58,17 @@ function normalizePathKey(urlStr) {{
 
 function pathPrefixPattern(pathname) {{
   const parts = (pathname || '/').split('/').filter(Boolean);
-  if (parts.length >= 2) {{
-    return '/' + parts[0] + '/*';
+  for (const pattern of CANDIDATE_PATHS) {{
+    if (!pattern.includes(':')) continue;
+    const segments = pattern.split('/').filter(Boolean);
+    if (segments.length === parts.length && segments.every((s,i) => s.startsWith(':') || s === parts[i])) return pattern;
   }}
   return pathname;
 }}
 
 function isSafeStaticCandidate(path) {{
   if (!path || typeof path !== 'string') return false;
-  if (!path.startsWith('/')) return false;
+  if (!path.startsWith('/') || path.startsWith('//')) return false;
   if (path.includes(':') || path.includes('*')) return false;
   const low = path.toLowerCase();
   if (low.includes('logout') || low.includes('signout') || low.includes('delete')) return false;
@@ -102,23 +104,24 @@ function isSafeStaticCandidate(path) {{
   let entryReachable = false;
   let entryError = null;
   let entryStatus = null;
-  let mutatingRequestsSent = 0;
+  let blockedMutations = 0;
 
   try {{
     browser = await pw.chromium.launch({{ headless: true }});
-    const context = await browser.newContext({{ viewport: {{ width: 1280, height: 720 }} }});
+    const context = await browser.newContext({{ serviceWorkers: 'block', viewport: {{ width: 1280, height: 720 }} }});
+
+    await context.route('**/*', route => {{
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(route.request().method())) {{
+        blockedMutations++;
+        return route.abort();
+      }}
+      return route.continue();
+    }});
     const page = await context.newPage();
 
     let activeRoute = '/';
     let currentRouteApiList = [];
     let currentRouteSeenApi = new Set();
-
-    page.on('request', (req) => {{
-      const rt = req.resourceType();
-      if ((rt === 'fetch' || rt === 'xhr') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method().toUpperCase())) {{
-        mutatingRequestsSent++;
-      }}
-    }});
 
     page.on('response', (res) => {{
       try {{
@@ -467,6 +470,9 @@ function isSafeStaticCandidate(path) {{
           const primary = verifiedCandidates.length > 0 ? verifiedCandidates[0] : null;
           interactive.push({{
             tag,
+            form_index: el.form ? Array.prototype.indexOf.call(document.forms, el.form) : null,
+            submits_form: Boolean(el.form && ['submit','image'].includes(el.type)),
+            constraints: Object.fromEntries(['required','min','max','minlength','maxlength','pattern'].filter(k => el.hasAttribute(k)).map(k => [k, el.getAttribute(k)])),
             input_type: tag === 'input' ? (el.type || 'text').toLowerCase() : null,
             role: role || null,
             accessible_name: accessibleName || null,
@@ -541,13 +547,15 @@ function isSafeStaticCandidate(path) {{
       }});
 
       const redirectedToAuth = redirected && (finalKey.includes('/login') || finalKey.includes('/signin')) && !reqKey.includes('/login') && !reqKey.includes('/register');
-      const authRestricted = (status === 401 || status === 403) || redirectedToAuth || snapshot.has_auth_gate_ui;
+      const authRestricted = (status === 401 || status === 403) || redirectedToAuth;
 
       let accessibilityStatus = 'explored';
       if (status !== null && status >= 500) {{
         accessibilityStatus = 'failed';
       }} else if (status === 404 || snapshot.has_not_found_ui) {{
         accessibilityStatus = 'inaccessible';
+      }} else if (status === 403) {{
+        accessibilityStatus = 'role_restricted';
       }} else if (authRestricted) {{
         accessibilityStatus = 'auth_required';
         limitations.push(`Route ${{reqKey}} requires authentication (status=${{status || finalKey}}).`);
@@ -568,7 +576,8 @@ function isSafeStaticCandidate(path) {{
         }}
         if (queue.length < MAX_PAGES * 3) {{
           queuedKeys.add(k);
-          queue.push(lnk.fullUrl);
+          if (dynPrefix !== lnk.pathname) queue.splice(idx + 1, 0, lnk.fullUrl);
+          else queue.push(lnk.fullUrl);
         }}
       }}
 
@@ -603,7 +612,8 @@ function isSafeStaticCandidate(path) {{
     reachable: entryReachable,
     http_status: entryStatus,
     error: entryError,
-    mutating_requests_sent: mutatingRequestsSent,
+    mutating_requests_sent: 0,
+    blocked_mutations: blockedMutations,
     pages: pagesReport,
     discovered_links: Array.from(discoveredLinks).slice(0, 120),
     observed_api_requests: observedApiRequests.slice(0, 200),

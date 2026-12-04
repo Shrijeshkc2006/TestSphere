@@ -82,6 +82,13 @@ def _load_plan_metadata(plan_id: str) -> Dict[str, Any]:
     return {}
 
 
+def enforce_plan_quality(plan_id: str) -> None:
+    quality = (_load_plan_metadata(plan_id).get("execution_metadata") or {}).get("plan_quality") or {}
+    if quality.get("status") == "invalid":
+        reasons = [f"{i['case']}: {i['message']}" for i in quality["issues"] if i["severity"] in ("error", "block")]
+        raise HTTPException(status_code=422, detail="Plan needs revision. " + " ".join(reasons))
+
+
 def _delete_plan_metadata(plan_id: str) -> None:
     path = _plan_metadata_path(plan_id)
     if path.exists():
@@ -159,20 +166,6 @@ async def create_plan(
     )
     if not proj.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Project not found")
-
-    ai_plan.execution_metadata = {
-        **(ai_plan.execution_metadata or {}),
-        "token_budget_report": {
-            **token_budget_report,
-            "provider_reported_usage": get_last_token_usage(),
-        },
-    }
-    if intel_selection_meta:
-        ai_plan.execution_metadata = {
-            **(ai_plan.execution_metadata or {}),
-            "project_intelligence_used": True,
-            "project_intelligence": intel_selection_meta,
-        }
 
     plan = TestPlan(
         project_id=data.project_id,
@@ -295,6 +288,13 @@ async def generate_plan(
         log.error("test_plans.ai_unexpected_error", project_id=data.project_id, error_type=type(exc).__name__, error=str(exc))
         raise HTTPException(status_code=502, detail=f"AI generation failed: {exc}")
 
+    from app.services.plan_quality import ground_declared_links, remove_redundant_assertion_waits
+    remove_redundant_assertion_waits(ai_plan)
+    adjustments = ground_declared_links(ai_plan, (latest_analysis.analysis_data or {}) if latest_analysis else {}, project.target_url)
+    if adjustments:
+        ai_plan.execution_metadata["grounded_link_adjustments"] = adjustments
+        ai_plan.warnings.extend(f"Step {a['step']} uses the unique observed link on {a['route']}: {a['selector']}" for a in adjustments)
+
     if dom_result and dom_result.inspected:
         sel_check = verify_selectors_against_dom(
             dom_result,
@@ -338,6 +338,18 @@ async def generate_plan(
             "project_intelligence": intel_selection_meta,
         }
 
+    from app.services.plan_quality import assess_plan
+    from app.services.feature_strategy import build_strategy
+    analysis_data = latest_analysis.analysis_data if latest_analysis else {}
+    quality = assess_plan(ai_plan, analysis_data or {}, dom_result, project.target_url, data.requirements)
+    if any(i["severity"] == "error" for i in quality["issues"]):
+        problems = [f"{i['case']} step {i['step']}: {i['message']}" for i in quality["issues"] if i["severity"] == "error"]
+        raise HTTPException(status_code=422, detail="Invalid generated plan. " + " ".join(problems))
+    ai_plan.execution_metadata["plan_quality"] = quality
+    ai_plan.execution_metadata["test_strategy"] = build_strategy(analysis_data or {}, data.requirements)
+    if quality["issues"]:
+        ai_plan.warnings = [*ai_plan.warnings, *dict.fromkeys(
+            f"{i['case'] or 'Plan'}: {i['message']}" for i in quality["issues"])]
     plan = TestPlan(
         project_id=data.project_id,
         name=ai_plan.name,
@@ -401,6 +413,7 @@ async def approve_plan(
     db: AsyncSession = Depends(get_db),
 ):
     plan = await _get_plan_or_404(plan_id, current_user, db)
+    enforce_plan_quality(plan_id)
     plan.status = TestPlanStatus.APPROVED
     await db.flush()
     return _serialize_plan(plan)
@@ -418,9 +431,35 @@ async def update_step(
     step = next((s for s in plan.steps if s.id == step_id), None)
     if not step:
         raise HTTPException(status_code=404, detail="Step not found")
+    from app.services.ai_service import AITestPlan, AITestStep
+    from app.services.plan_quality import assess_plan
+    meta = _load_plan_metadata(plan_id)
+    execution = meta.get("execution_metadata") or {}
+    mapping = dict(meta.get("step_scenarios") or {})
+    if "plan_quality" in execution and data.order != step.order:
+        if any(s.order == data.order for s in plan.steps):
+            raise HTTPException(status_code=422, detail="Step order already exists.")
+        if str(step.order) in mapping:
+            mapping[str(data.order)] = mapping.pop(str(step.order))
     for field, value in data.model_dump(exclude_none=True).items():
         setattr(step, field, value)
-    await db.flush()
+    if "plan_quality" in execution:
+        from pydantic import ValidationError
+        try:
+            updated = AITestPlan(name=plan.name, test_cases=meta["test_cases"], steps=[
+                AITestStep(**{k: getattr(s, k) for k in TestStepCreate.model_fields},
+                           test_case_id=mapping.get(str(s.order))) for s in sorted(plan.steps, key=lambda s: s.order)])
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        project = await db.get(Project, plan.project_id)
+        analysis_id = (execution.get("project_intelligence") or {}).get("analysis_id")
+        analysis = await db.get(ProjectAnalysis, analysis_id) if analysis_id else None
+        execution["plan_quality"] = assess_plan(updated, analysis.analysis_data if analysis else {}, None,
+                                                project.target_url, plan.requirements)
+        await db.flush()
+        _save_plan_metadata(plan_id, meta["total_test_cases"], meta["test_cases"], execution, mapping)
+    else:
+        await db.flush()
     return TestStepOut.model_validate(step)
 
 

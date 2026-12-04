@@ -285,6 +285,7 @@ class TestRunOut(BaseModel):
     duration_ms: Optional[int]
     error_message: Optional[str]
     created_at: datetime
+    verification: Optional[Dict[str, int]] = None
     step_results: List[StepResultOut] = []
     artifacts: List[ArtifactOut] = []
 

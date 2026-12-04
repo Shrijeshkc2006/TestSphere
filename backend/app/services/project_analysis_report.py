@@ -257,6 +257,13 @@ _PROJECT_REPORT_TEMPLATE = """<!DOCTYPE html>
         <strong>{{ feat.name }}</strong>
         [<code>{{ feat.status or 'inferred' }}</code> · confidence {{ feat.confidence }}] —
         {{ (feat.evidence or []) | join('; ') or feat.evidence }}
+        <details><summary>Feature evidence and workflows</summary>
+          <p>{{ feat.description }} {{ (feat.preconditions or [])|join(', ') }}</p>
+          <p>Pages {{ feat.related_routes|join(', ') }} · Components {{ feat.related_components|join(', ') }}</p>
+          <p>APIs {{ feat.related_apis|join(', ') }} · Models {{ feat.related_db_models|join(', ') }}</p>
+          {% for w in feat.workflows %}<p>{{ w.from }} → {{ w.label }} → {{ w.to }}</p>{% endfor %}
+          {% for g in feat.gaps %}<p>{{ g }}</p>{% endfor %}
+        </details>
       </li>
       {% endfor %}
     </ul>
@@ -287,6 +294,16 @@ _PROJECT_REPORT_TEMPLATE = """<!DOCTYPE html>
       <ul>{% for a in report.analysis_limitations.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
     {% endif %}
   </div>
+<section><h2>Data constraints and relationships</h2>
+{% for model in (report.database.models if report.database is defined else []) %}<p><strong>{{ model.name }}</strong> {{ (model.constraints or [])|join(', ') }}
+{% for rel in model.relationships %} · {{ rel.field }} → {{ rel.target_model }} {{ rel.constraint or '' }}{% endfor %}</p>{% endfor %}
+</section>
+{% if report.security_review %}<section><h2>Access policy evidence</h2>
+<p>Anonymous browser observation. Role and ownership outcomes require reviewed fixtures.</p>
+{% for item in report.security_review.source_observations %}<p>{{ item.method }} {{ item.path }} · {{ item.guard|join(', ') }} · {{ item.ownership_filter or '' }} · {{ item.evidence }}</p>{% endfor %}</section>{% endif %}
+{% if report.testing_recommendations %}<section><h2>Prioritized testing opportunities</h2>
+    {% for r in report.testing_recommendations %}<p><strong>{{ r.priority }} · {{ r.feature }}</strong>
+    {{ r.objective }}. {{ r.expected }} Evidence <code>{{ r.evidence }}</code></p>{% endfor %}</section>{% endif %}
 </body>
 </html>
 """

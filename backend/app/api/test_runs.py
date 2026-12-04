@@ -84,6 +84,9 @@ async def create_run(
         if not plan:
             raise HTTPException(status_code=404, detail="Test plan not found")
 
+        from app.api.test_plans import enforce_plan_quality
+        enforce_plan_quality(plan.id)
+
     # Pre-run Playwright connectivity verification when executing locally (no remote Redis worker)
     redis_up = settings.REDIS_AVAILABLE
     if project.target_url and not redis_up:
@@ -168,7 +171,20 @@ async def get_run(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return TestRunOut.model_validate(await _get_run_or_404(run_id, current_user, db))
+    import json
+    from pathlib import Path
+    from app.models import ArtifactKind
+
+    run = await _get_run_or_404(run_id, current_user, db)
+    result = TestRunOut.model_validate(run)
+    report = next((a for a in run.artifacts if a.kind == ArtifactKind.REPORT_JSON), None)
+    if report:
+        try:
+            saved = json.loads(await asyncio.to_thread(Path(report.stored_path).read_text, encoding="utf-8"))
+            result.verification = saved.get("verification")
+        except (ValueError, OSError):
+            pass
+    return result
 
 
 @router.post("/{run_id}/cancel", response_model=TestRunOut)
