@@ -118,6 +118,8 @@ def generate_playwright_test(
     steps: List[dict],
     total_timeout_ms: int = 120_000,
     default_start_url: Optional[str] = None,
+    approved_routes: Optional[List[str]] = None,
+    step_routes: Optional[Dict[str, str]] = None,
 ) -> str:
     """
     Render a Playwright test file from a list of step dicts.
@@ -165,6 +167,9 @@ def generate_playwright_test(
         plan_name=plan_name,
         steps=steps,
         scenarios=scenarios,
+        approved_routes=approved_routes,
+        target_url=default_start_url,
+        step_routes=step_routes or {},
         navigation_timeout=settings.PLAYWRIGHT_NAVIGATION_TIMEOUT_MS,
         total_timeout_ms=total_timeout_ms,
     )

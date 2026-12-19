@@ -208,6 +208,8 @@ class GeneratedTestOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 class TestRunCreate(BaseModel):
+    security_categories: Optional[List[str]] = Field(default=None, min_length=1, max_length=10)
+    security_analysis_id: Optional[str] = None
     project_id: str
     test_plan_id: Optional[str] = None
     generated_test_id: Optional[str] = None
@@ -269,6 +271,7 @@ class StepResultOut(BaseModel):
 
 
 class TestRunOut(BaseModel):
+    security_assessment: Optional[Dict[str, Any]] = None
     id: str
     project_id: str
     test_plan_id: Optional[str]
@@ -333,8 +336,8 @@ class ZipUrlMatchValidation(BaseModel):
 class AnalyzeAndCreateProjectRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
-    upload_id: str = Field(..., min_length=1)
-    target_url: str = Field(..., min_length=1)
+    upload_id: Optional[str] = None
+    target_url: Optional[str] = None
     force_create: bool = False
 
 

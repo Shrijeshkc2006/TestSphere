@@ -1,3 +1,4 @@
+import {SecuritySetup} from '../components/SecurityAssessment';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -150,7 +151,7 @@ export default function ProjectDetailPage() {
         back={() => navigate('/projects')}
         actions={
           <div className="flex gap-2">
-            {(analysis || (project?.upload_id && project?.target_url)) && (
+            {(analysis || project?.upload_id || project?.target_url) && (
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={() => navigate(`/projects/${id}/analysis`)}
@@ -185,6 +186,7 @@ export default function ProjectDetailPage() {
           {[
             { id: 'runs', label: `Test Runs (${runs.length})`, icon: History },
             { id: 'plans', label: `Test Plans (${plans.length})`, icon: FileText },
+            { id: 'security', label: 'Security testing', icon: FileText },
             { id: 'settings', label: 'Configuration & Danger Zone', icon: Settings2 },
           ].map(t => {
             const Icon = t.icon;
@@ -202,6 +204,7 @@ export default function ProjectDetailPage() {
         </div>
 
         {/* Tab 1: Runs Table */}
+        {tab === 'security' && <SecuritySetup project={project} analysis={analysis} plans={approvedPlans} onRun={runId => navigate(`/runs/${runId}`)}/>}
         {tab === 'runs' && (
           runs.length === 0 ? (
             <EmptyState

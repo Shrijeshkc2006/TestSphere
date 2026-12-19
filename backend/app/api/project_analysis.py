@@ -88,20 +88,21 @@ async def analyze_and_create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # 1. Validate mandatory ZIP upload
-    upload = await _get_owned_valid_upload(data.upload_id, current_user, db)
-
-    # 2. Validate mandatory running application URL (local or remote, SSRF-protected)
-    url_check = await validate_url(data.target_url, allow_local=True)
-    if not url_check["valid"]:
-        raise HTTPException(status_code=400, detail=url_check["reason"])
+    target_url = (data.target_url or "").strip() or None
+    upload = await _get_owned_valid_upload(data.upload_id, current_user, db) if data.upload_id else None
+    if not upload and not target_url:
+        raise HTTPException(422, "Provide a source ZIP or running URL.")
+    if target_url:
+        url_check = await validate_url(target_url, allow_local=True)
+        if not url_check["valid"]:
+            raise HTTPException(400, url_check["reason"])
 
     # 3. Execute local static + read-only Playwright analysis (0 AI calls)
     try:
         report_data = await run_local_project_analysis(
-            zip_path=upload.stored_path,
-            zip_filename=upload.original_filename,
-            target_url=data.target_url.strip(),
+            zip_path=upload.stored_path if upload else None,
+            zip_filename=upload.original_filename if upload else None,
+            target_url=target_url,
             project_name_override=data.name,
         )
     except ValueError as exc:
@@ -111,7 +112,7 @@ async def analyze_and_create_project(
     match_val = report_data.get("match_validation", {})
 
     # Check live reachability — report clearly if local app is not running
-    if not overview.get("live_reachable"):
+    if target_url and not overview.get("live_reachable"):
         runtime_lims = report_data.get("analysis_limitations", {}).get("runtime_limitations") or []
         reason = runtime_lims[0] if runtime_lims else "Application did not respond."
         raise HTTPException(
@@ -125,7 +126,7 @@ async def analyze_and_create_project(
     match_obj = ZipUrlMatchValidation(**match_val)
 
     # Enforce strict anti-auto-approve policy on weak / contradictory / undetermined matches
-    if not match_obj.approved and not data.force_create:
+    if upload and target_url and not match_obj.approved and not data.force_create:
         return AnalyzeAndCreateProjectResponse(
             created=False,
             requires_confirmation=True,
@@ -144,11 +145,11 @@ async def analyze_and_create_project(
         owner_id=current_user.id,
         name=data.name.strip(),
         description=data.description,
-        project_type=ProjectType.LOCAL_URL,
-        target_url=data.target_url.strip(),
-        upload_id=upload.id,
-        framework=overview.get("framework_summary") or upload.framework,
-        package_manager=overview.get("package_manager") or upload.package_manager,
+        project_type=ProjectType.LOCAL_URL if target_url else ProjectType.ZIP_UPLOAD,
+        target_url=target_url,
+        upload_id=upload.id if upload else None,
+        framework=overview.get("framework_summary") or (upload.framework if upload else None),
+        package_manager=overview.get("package_manager") or (upload.package_manager if upload else None),
     )
     db.add(project)
     await db.flush()
@@ -163,8 +164,8 @@ async def analyze_and_create_project(
     analysis = ProjectAnalysis(
         id=analysis_id,
         project_id=project.id,
-        upload_id=upload.id,
-        target_url=data.target_url.strip(),
+        upload_id=upload.id if upload else None,
+        target_url=target_url,
         status="completed",
         match_status=match_obj.match_status,
         match_confidence=match_obj.confidence,
@@ -198,20 +199,19 @@ async def reanalyze_project(
     upload_id = data.upload_id or project.upload_id
     target_url = (data.target_url or project.target_url or "").strip()
 
-    if not upload_id:
-        raise HTTPException(status_code=400, detail="Project has no uploaded ZIP archive to analyze.")
-    if not target_url:
-        raise HTTPException(status_code=400, detail="Project has no target application URL configured.")
-
-    upload = await _get_owned_valid_upload(upload_id, current_user, db)
-    url_check = await validate_url(target_url, allow_local=True)
-    if not url_check["valid"]:
-        raise HTTPException(status_code=400, detail=url_check["reason"])
+    if not upload_id and not target_url:
+        raise HTTPException(422, "Provide a source ZIP or running URL.")
+    upload = await _get_owned_valid_upload(upload_id, current_user, db) if upload_id else None
+    target_url = target_url or None
+    if target_url:
+        url_check = await validate_url(target_url, allow_local=True)
+        if not url_check["valid"]:
+            raise HTTPException(400, url_check["reason"])
 
     try:
         report_data = await run_local_project_analysis(
-            zip_path=upload.stored_path,
-            zip_filename=upload.original_filename,
+            zip_path=upload.stored_path if upload else None,
+            zip_filename=upload.original_filename if upload else None,
             target_url=target_url,
             project_name_override=project.name,
         )
@@ -219,7 +219,7 @@ async def reanalyze_project(
         raise HTTPException(status_code=400, detail=str(exc))
 
     overview = report_data.get("overview", {})
-    if not overview.get("live_reachable"):
+    if target_url and not overview.get("live_reachable"):
         runtime_lims = report_data.get("analysis_limitations", {}).get("runtime_limitations") or []
         reason = runtime_lims[0] if runtime_lims else "Application did not respond."
         raise HTTPException(
@@ -235,15 +235,17 @@ async def reanalyze_project(
         report_data=report_data,
     )
 
-    project.upload_id = upload.id
+    project.upload_id = upload.id if upload else None
     project.target_url = target_url
+    if target_url and project.project_type == ProjectType.ZIP_UPLOAD:
+        project.project_type = ProjectType.LOCAL_URL
     project.framework = overview.get("framework_summary") or project.framework
     project.package_manager = overview.get("package_manager") or project.package_manager
 
     analysis = ProjectAnalysis(
         id=analysis_id,
         project_id=project.id,
-        upload_id=upload.id,
+        upload_id=upload.id if upload else None,
         target_url=target_url,
         status="completed",
         match_status=match_val.get("match_status", "unable_to_determine"),

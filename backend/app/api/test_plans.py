@@ -89,6 +89,17 @@ def enforce_plan_quality(plan_id: str) -> None:
         raise HTTPException(status_code=422, detail="Plan needs revision. " + " ".join(reasons))
 
 
+def approved_strategy(plan, target, meta):
+    if not (plan.requirements or "").startswith("Approved strategy "):
+        return None
+    strategy = (meta.get("execution_metadata") or {}).get("strategy") or {}
+    if (not strategy.get("routes") or strategy.get("target") != target
+            or plan.requirements != f"Approved strategy {strategy.get('id')}"
+            or not meta.get("step_scenarios")):
+        raise HTTPException(409, "The approved strategy or its target changed. Generate a new approval.")
+    return strategy
+
+
 def _delete_plan_metadata(plan_id: str) -> None:
     path = _plan_metadata_path(plan_id)
     if path.exists():
@@ -428,6 +439,8 @@ async def update_step(
     db: AsyncSession = Depends(get_db),
 ):
     plan = await _get_plan_or_404(plan_id, current_user, db)
+    if (plan.requirements or "").startswith("Approved strategy "):
+        raise HTTPException(409, "Edit the proposed strategy and approve a new plan.")
     step = next((s for s in plan.steps if s.id == step_id), None)
     if not step:
         raise HTTPException(status_code=404, detail="Step not found")
@@ -473,7 +486,9 @@ async def generate_code(
     plan = await _get_plan_or_404(plan_id, current_user, db)
     proj_res = await db.execute(select(Project).where(Project.id == plan.project_id))
     proj = proj_res.scalar_one_or_none()
-    scenario_map = extract_step_scenario_mapping(_load_plan_metadata(plan.id))
+    meta = _load_plan_metadata(plan.id)
+    strategy = approved_strategy(plan, proj.target_url, meta)
+    scenario_map = extract_step_scenario_mapping(meta)
 
     step_dicts = [
         {
@@ -492,6 +507,8 @@ async def generate_code(
         plan_name=plan.name,
         steps=step_dicts,
         default_start_url=proj.target_url if proj else None,
+        approved_routes=strategy['routes'] if strategy else None,
+        step_routes=strategy.get('step_routes') if strategy else None,
     )
     filename = f"{plan.name.lower().replace(' ', '_')}_v{plan.version + 1}.spec.js"
 
@@ -503,7 +520,8 @@ async def generate_code(
     )
     db.add(gen)
     plan.version += 1
-    plan.status = TestPlanStatus.GENERATING
+    if not strategy:
+        plan.status = TestPlanStatus.GENERATING
     await db.flush()
     return GeneratedTestOut.model_validate(gen)
 

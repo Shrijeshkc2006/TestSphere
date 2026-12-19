@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     SELF_HEAL_CONFIDENCE_THRESHOLD: float = 0.75
 
     # Artifacts
+    SECURITY_ADVISORY_DB: str = ""
     ARTIFACT_DIR: str = "./artifacts"
     ARTIFACT_RETENTION_DAYS: int = 30
 

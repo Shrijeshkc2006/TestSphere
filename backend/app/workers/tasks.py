@@ -117,6 +117,31 @@ def compute_suite_timeout_seconds(
     return suite_s, suite_s + 20
 
 
+async def _save_run_reports(db, run_id, run_dict):
+    import os
+    from app.models import Artifact, ArtifactKind
+    from app.services.report_service import save_reports
+    report_paths = await save_reports(run_dict, os.path.abspath(settings.ARTIFACT_DIR), run_id)
+
+    if "security_assessment" in run_dict and not {"json", "html"}.issubset(report_paths):
+        raise RuntimeError("The required security assessment reports could not be written.")
+    for kind_key, path in report_paths.items():
+        kind_map = {"html": ArtifactKind.REPORT_HTML, "junit": ArtifactKind.REPORT_JUNIT, "json": ArtifactKind.REPORT_JSON}
+        mime_map = {"html": "text/html", "junit": "application/xml", "json": "application/json"}
+        if kind_key in kind_map and os.path.exists(path):
+            abs_report_path = os.path.abspath(path)
+            art = Artifact(
+                run_id=run_id,
+                kind=kind_map[kind_key],
+                filename=os.path.basename(abs_report_path),
+                stored_path=abs_report_path,
+                file_size=os.path.getsize(abs_report_path),
+                mime_type=mime_map[kind_key],
+            )
+            db.add(art)
+
+
+
 async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool):
     """Core async logic for executing a test run."""
     from sqlalchemy import select, update
@@ -128,8 +153,7 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
         extract_step_scenario_mapping,
         group_steps_by_scenario,
     )
-    from app.api.test_plans import _load_plan_metadata
-    from app.services.report_service import save_reports
+    from app.api.test_plans import _load_plan_metadata, approved_strategy
     import os, tempfile, subprocess, shutil
 
     async with AsyncSessionLocal() as db:
@@ -164,6 +188,46 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
         db.add_all(step_results)
         await db.commit()
         await _broadcast(run_id, {"type": "run.started", "run_id": run_id, "status": "running"})
+        from app.models import SecurityAssessment, ProjectAnalysis
+        assessment = await db.get(SecurityAssessment, run_id)
+        security_result = None
+        if assessment:
+            from app.security.engine import assess, summarize
+            snapshot = await db.get(ProjectAnalysis, assessment.analysis_id)
+            if not snapshot or snapshot.project_id != run.project_id or snapshot.target_url != run.project.target_url:
+                raise RuntimeError("Security evidence no longer matches the project's approved scope.")
+            results = {}
+            for category in assessment.categories:
+                await db.refresh(run, ["status"])
+                if run.status == RunStatus.CANCELLED:
+                    return
+                results[category] = await asyncio.to_thread(assess, category, snapshot.analysis_data,
+                                                           snapshot.target_url, settings.SECURITY_ADVISORY_DB)
+                assessment.completed = len(results)
+                await db.commit()
+                await _broadcast(run_id, {"type": "security.progress", "category": category,
+                                          "completed": len(results), "total": len(assessment.categories)})
+            from app.security.engine import origin
+            scope = origin(snapshot.target_url)
+            security_result = {**summarize(results), "analysis_id": snapshot.id,
+                               "scope": {"scheme": scope[0], "host": scope[1], "port": scope[2]} if scope else None}
+            security_result["analyzed_at"] = snapshot.created_at.isoformat()
+            assessment.result = security_result
+            await db.commit()
+            await db.refresh(run, ["status"])
+            if run.status == RunStatus.CANCELLED:
+                return
+            if not plan:
+                finished = datetime.now(timezone.utc)
+                duration = int((finished-started).total_seconds()*1000)
+                await _save_run_reports(db, run_id, dict(id=run_id, status="completed", started_at=started,
+                    duration_ms=duration, step_results=[], security_assessment=security_result))
+                await db.execute(update(TestRun).where(TestRun.id==run_id, TestRun.status==RunStatus.RUNNING)
+                                 .values(status=RunStatus.PASSED,finished_at=finished,duration_ms=duration))
+                await db.commit()
+                await db.refresh(run, ["status"])
+                await _broadcast(run_id, {"type":"run.finished","run_id":run_id,"status":run.status.value})
+                return
         if not plan:
             raise RuntimeError("No test plan attached to this run")
         node_exe, cli_path, node_modules_dir = _resolve_playwright_runner()
@@ -183,7 +247,9 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
         )
 
         # Pre-execution Playwright connectivity verification in the worker environment
-        if target_url and not target_verified:
+        plan_metadata = _load_plan_metadata(plan.id)
+        strategy = approved_strategy(plan, raw_target_url, plan_metadata)
+        if target_url and not target_verified and not strategy:
             probe = await asyncio.to_thread(
                 check_target_reachable_via_playwright,
                 raw_target_url,
@@ -208,7 +274,6 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
                 return resolve_execution_url(step_val)
             return step_val
 
-        plan_metadata = _load_plan_metadata(plan.id)
         scenario_meta = extract_step_scenario_mapping(plan_metadata)
 
         step_dicts = [
@@ -251,6 +316,8 @@ async def _execute_claimed_run(run_id: str, task_id: str, target_verified: bool)
                 plan_name=plan.name,
                 steps=step_dicts,
                 total_timeout_ms=settings.TEST_TIMEOUT_SECONDS * 1000,
+                approved_routes=strategy['routes'] if strategy else None,
+                step_routes=strategy.get('step_routes') if strategy else None,
                 default_start_url=target_url or None,
             )
         except Exception as exc:
@@ -385,7 +452,9 @@ module.exports = defineConfig({{
             if run.started_at and run.finished_at:
                 run.duration_ms = int((run.finished_at - run.started_at).total_seconds() * 1000)
 
-            await db.commit()
+            # For a combined assessment publish terminal status together with both required reports.
+            if security_result is None:
+                await db.commit()
 
             # Copy any screenshots produced inside tmp_dir/screenshots to the persistent screenshot_dir
             tmp_screenshots = os.path.join(tmp_dir, "screenshots")
@@ -444,23 +513,15 @@ module.exports = defineConfig({{
                 from app.services.plan_quality import execution_metrics
                 run_dict["verification"] = execution_metrics(steps, step_results, quality)
 
-            report_paths = await save_reports(run_dict, os.path.abspath(settings.ARTIFACT_DIR), run_id)
-
-            for kind_key, path in report_paths.items():
-                kind_map = {"html": ArtifactKind.REPORT_HTML, "junit": ArtifactKind.REPORT_JUNIT, "json": ArtifactKind.REPORT_JSON}
-                mime_map = {"html": "text/html", "junit": "application/xml", "json": "application/json"}
-                if kind_key in kind_map and os.path.exists(path):
-                    abs_report_path = os.path.abspath(path)
-                    art = Artifact(
-                        run_id=run_id,
-                        kind=kind_map[kind_key],
-                        filename=os.path.basename(abs_report_path),
-                        stored_path=abs_report_path,
-                        file_size=os.path.getsize(abs_report_path),
-                        mime_type=mime_map[kind_key],
-                    )
-                    db.add(art)
-
+            if strategy:
+                from app.services.strategy_report import summarize_strategy
+                screenshots = [os.path.relpath(os.path.join(root, name), artifact_run_dir).replace(os.sep, "/")
+                               for root, _, files in os.walk(screenshot_dir) for name in files if name.endswith(".png")]
+                run_dict["strategy"] = summarize_strategy(strategy, plan_metadata["step_scenarios"],
+                                                          run_dict["step_results"], screenshots)
+            if security_result is not None:
+                run_dict["security_assessment"] = security_result
+            await _save_run_reports(db, run_id, run_dict)
             await db.commit()
 
         finally:

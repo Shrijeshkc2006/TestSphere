@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "split": "dev",
+  "selector_token_budget": 512,
+  "fixtures_sha256": "0bc928c3c612436021ba06db32b3ebc55050e68a549346916f6b377d622122ab",
+  "retrieval": {
+    "queries": 12,
+    "hits_at_1": 8,
+    "hits_at_3": 9,
+    "mean_reciprocal_rank": 0.7625,
+    "rows": [
+      {
+        "app": "shop",
+        "query": "Apply a coupon",
+        "target": "#redeem",
+        "top3": [
+          "#redeem",
+          "#clear",
+          "#share"
+        ],
+        "rank": 1,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "shop",
+        "query": "Use my discount code",
+        "target": "#redeem",
+        "top3": [
+          "#clear",
+          "#share",
+          "#buy"
+        ],
+        "rank": 4,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "shop",
+        "query": "Change shipping address",
+        "target": "#delivery",
+        "top3": [
+          "#delivery",
+          "#buy",
+          "#clear"
+        ],
+        "rank": 1,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "shop",
+        "query": "Pay for my order",
+        "target": "#buy",
+        "top3": [
+          "#buy",
+          "#delivery",
+          "#clear"
+        ],
+        "rank": 1,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "shop",
+        "query": "Take this product out of my cart",
+        "target": "#remove",
+        "top3": [
+          "#add",
+          "#share",
+          "#buy"
+        ],
+        "rank": 5,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "shop",
+        "query": "Remove the coupon",
+        "target": "#clear",
+        "top3": [
+          "#clear",
+          "#redeem",
+          "#remove"
+        ],
+        "rank": 1,
+        "estimated_tokens": 177
+      },
+      {
+        "app": "mail",
+        "query": "Reply only to sender",
+        "target": "#reply",
+        "top3": [
+          "#reply",
+          "#reply-all",
+          "#compose"
+        ],
+        "rank": 1,
+        "estimated_tokens": 182
+      },
+      {
+        "app": "mail",
+        "query": "Send message",
+        "target": "#send",
+        "top3": [
+          "#send",
+          "#compose",
+          "#bin"
+        ],
+        "rank": 1,
+        "estimated_tokens": 182
+      },
+      {
+        "app": "mail",
+        "query": "Start writing an email",
+        "target": "#compose",
+        "top3": [
+          "#reply-all",
+          "#compose",
+          "#bin"
+        ],
+        "rank": 2,
+        "estimated_tokens": 182
+      },
+      {
+        "app": "mail",
+        "query": "Keep unfinished email for later",
+        "target": "#draft",
+        "top3": [
+          "#reply-all",
+          "#compose",
+          "#bin"
+        ],
+        "rank": 5,
+        "estimated_tokens": 182
+      },
+      {
+        "app": "mail",
+        "query": "Recover trashed mail",
+        "target": "#recover",
+        "top3": [
+          "#recover",
+          "#reply-all",
+          "#compose"
+        ],
+        "rank": 1,
+        "estimated_tokens": 182
+      },
+      {
+        "app": "mail",
+        "query": "Archive thread",
+        "target": "#archive",
+        "top3": [
+          "#archive",
+          "#reply-all",
+          "#compose"
+        ],
+        "rank": 1,
+        "estimated_tokens": 182
+      }
+    ]
+  },
+  "browser": {
+    "counts": {
+      "clean_pass": 4,
+      "defect_detected": 2,
+      "false_pass": 2,
+      "locator_break": 2,
+      "missing_control_detected": 2
+    },
+    "rows": [
+      {
+        "app": "shop",
+        "variant": "original",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "shop",
+        "variant": "cosmetic",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "shop",
+        "variant": "wrong",
+        "statuses": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "outcome": "defect_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "shop",
+        "variant": "negated",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "false_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "shop",
+        "variant": "renamed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "locator_break",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "shop",
+        "variant": "removed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "missing_control_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "mail",
+        "variant": "original",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "mail",
+        "variant": "cosmetic",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "mail",
+        "variant": "wrong",
+        "statuses": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "outcome": "defect_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "mail",
+        "variant": "negated",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "false_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "mail",
+        "variant": "renamed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "locator_break",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "mail",
+        "variant": "removed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "missing_control_detected",
+        "failure_kind": "timeout"
+      }
+    ]
+  }
+}

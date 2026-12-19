@@ -380,3 +380,23 @@ class ProjectAnalysis(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     project: Mapped["Project"] = relationship("Project", back_populates="analyses")
+
+class AutonomousStrategy(Base):
+    __tablename__ = "autonomous_strategies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    analysis_id: Mapped[str] = mapped_column(String(36))
+    target_url: Mapped[Optional[str]] = mapped_column(String(2048))
+    model: Mapped[str] = mapped_column(String(100))
+    evidence: Mapped[dict] = mapped_column(JSON)
+    proposal: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class SecurityAssessment(Base):
+    __tablename__ = "security_assessments"
+    run_id: Mapped[str] = mapped_column(ForeignKey("test_runs.id", ondelete="CASCADE"), primary_key=True)
+    analysis_id: Mapped[str] = mapped_column(ForeignKey("project_analyses.id"))
+    categories: Mapped[list] = mapped_column(JSON)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)

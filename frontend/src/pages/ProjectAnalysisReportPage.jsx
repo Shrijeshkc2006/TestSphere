@@ -144,6 +144,7 @@ export default function ProjectAnalysisReportPage() {
   const [project, setProject] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [liveUrl, setLiveUrl] = useState('');
   const [reanalyzing, setReanalyzing] = useState(false);
   const [downloadingFmt, setDownloadingFmt] = useState('');
   const [error, setError] = useState('');
@@ -248,7 +249,9 @@ export default function ProjectAnalysisReportPage() {
     setReanalyzing(true);
     setError('');
     try {
-      const updated = await projectAnalysisApi.analyzeExisting(id);
+      const updated = await projectAnalysisApi.analyzeExisting(id, liveUrl.trim() ? { target_url: liveUrl.trim() } : {});
+      if (updated.target_url) setProject(old => ({ ...old, target_url: updated.target_url }));
+      setLiveUrl('');
       setAnalysis(updated);
     } catch (e) {
       setError(e.message || 'Re-analysis failed.');
@@ -457,7 +460,7 @@ export default function ProjectAnalysisReportPage() {
         back={() => navigate(`/projects/${id}`)}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            {project?.upload_id && project?.target_url && (
+            {(project?.upload_id || project?.target_url) && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -513,6 +516,13 @@ export default function ProjectAnalysisReportPage() {
       />
 
       <div className="page-content">
+        {project?.upload_id && !project.target_url && <form className="card" style={{padding:16, marginBottom:16}}
+          onSubmit={e => { e.preventDefault(); handleReanalyze(); }}>
+          <label className="form-label" htmlFor="source-live-url">Add a running URL to verify the source findings in a browser</label>
+          <div className="flex gap-2"><input id="source-live-url" className="input" type="url" required value={liveUrl}
+            onChange={e => setLiveUrl(e.target.value)} placeholder="http://localhost:5175" />
+          <button className="btn btn-secondary" disabled={reanalyzing || !liveUrl.trim()}>Analyze URL</button></div>
+        </form>}
         {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
         {!analysis ? (
@@ -520,12 +530,12 @@ export default function ProjectAnalysisReportPage() {
             icon={FileText}
             title="No Project Analysis Found"
             description={
-              project?.upload_id && project?.target_url
-                ? 'Run local static & live Playwright analysis to populate structured project intelligence.'
+              (project?.upload_id || project?.target_url)
+                ? 'Analyze the available source or running application to build Project Intelligence.'
                 : 'This project was created without both a source code ZIP archive and a running target URL.'
             }
             action={
-              project?.upload_id && project?.target_url ? (
+              (project?.upload_id || project?.target_url) ? (
                 <button className="btn btn-primary btn-sm" onClick={handleReanalyze} disabled={reanalyzing}>
                   {reanalyzing ? <Spinner size="sm" /> : <RefreshCw size={13} />} Run Local Analysis
                 </button>

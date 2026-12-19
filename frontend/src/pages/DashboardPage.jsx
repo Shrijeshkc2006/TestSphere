@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, Folder, Plus, ChevronRight } from "lucide-react";
 import { projectsApi } from "../api/client";
+import OverviewMetrics from "../components/ui/OverviewMetrics";
+import "./overview.css";
 import BrowserSimulation from "../components/BrowserSimulation";
 import { timeAgo } from "../api/time";
 import { Badge, PageHeader, Alert, SkeletonCard } from "../components/ui";
@@ -39,38 +41,24 @@ export default function DashboardPage() {
   }, []);
   const stats = workspace?.stats;
   return (
-    <div className="main-area">
+    <div className="main-area ts-overview">
       <PageHeader
         title="Overview"
-        subtitle="Testing activity across your projects."
+        subtitle="Your testing workspace at a glance."
         actions={
           <Link className="btn btn-primary" to="/projects/new">
             <Plus size={15} /> New project
           </Link>
         }
       />
-      <div className="page-content ledger">
+      <div className="page-content overview-content">
         {error ? (
           <Alert type="error">{error}</Alert>
         ) : !workspace ? (
           <SkeletonCard />
         ) : (
           <>
-            <dl className="ledger-stats">
-              {[
-                ["Projects", stats.total_projects],
-                ["Runs", stats.total_runs],
-                ["Pass rate", stats.total_runs ? stats.pass_rate + "%" : "—"],
-                ["Failed runs", stats.total_failed],
-                ["Avg. duration", duration(stats.avg_duration_ms)],
-                ["Healed steps", stats.healed_steps],
-              ].map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
+            <OverviewMetrics stats={stats} />
             <div className="ledger-columns">
               <section>
                 <SectionTitle title="Recent runs" to="/runs" />

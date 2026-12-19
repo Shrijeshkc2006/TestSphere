@@ -32,7 +32,10 @@ def _build_explorer_script(
     timeout_ms: int,
 ) -> Any:
     def _builder(pw_pkg: str, pw_test_pkg: str) -> str:
+        from pathlib import Path
+        observer = (Path(__file__).resolve().parents[1] / 'security' / 'observation.js').read_text(encoding='utf-8')
         return f"""
+{observer}
 let pw;
 try {{
   pw = require({json.dumps(pw_pkg)});
@@ -137,7 +140,7 @@ function isSafeStaticCandidate(path) {{
           if (!currentRouteSeenApi.has(routeKey)) {{
             currentRouteSeenApi.add(routeKey);
             currentRouteApiList.push({{
-              method,
+              same_origin: u.origin === entryOrigin, method,
               path: pathWithQuery,
               pathname: u.pathname,
               status: res.status(),
@@ -586,6 +589,7 @@ function isSafeStaticCandidate(path) {{
         final_route: finalKey,
         url: finalUrl,
         http_status: status,
+        security_observation: await securityObservation(page, response, entryOrigin, currentRouteApiList).catch(() => null),
         load_time_ms: loadMs,
         accessibility_status: accessibilityStatus,
         title: snapshot.title,

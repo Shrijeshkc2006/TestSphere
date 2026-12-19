@@ -86,7 +86,7 @@ _PROJECT_REPORT_TEMPLATE = """<!DOCTYPE html>
       <h1>Project Analysis Report — {{ report.overview.project_name }}</h1>
       <div class="sub">
         Target URL: <code>{{ report.overview.target_url }}</code> ·
-        Archive: <code>{{ report.overview.zip_filename or 'uploaded.zip' }}</code> ·
+        Archive: <code>{{ report.overview.zip_filename or 'No archive supplied' }}</code> ·
         Generated: {{ report.metadata.generated_at }}
       </div>
     </div>

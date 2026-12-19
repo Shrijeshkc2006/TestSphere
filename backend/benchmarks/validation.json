@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "split": "validation",
+  "selector_token_budget": 512,
+  "fixtures_sha256": "0bc928c3c612436021ba06db32b3ebc55050e68a549346916f6b377d622122ab",
+  "retrieval": {
+    "queries": 12,
+    "hits_at_1": 7,
+    "hits_at_3": 10,
+    "mean_reciprocal_rank": 0.7133,
+    "rows": [
+      {
+        "app": "travel",
+        "query": "Confirm booking",
+        "target": "#confirm",
+        "top3": [
+          "#confirm",
+          "#cancel",
+          "#find"
+        ],
+        "rank": 1,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "travel",
+        "query": "Get my boarding pass",
+        "target": "#ticket",
+        "top3": [
+          "#cancel",
+          "#find",
+          "#receipt"
+        ],
+        "rank": 7,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "travel",
+        "query": "Cancel my booking",
+        "target": "#cancel",
+        "top3": [
+          "#cancel",
+          "#confirm",
+          "#undo"
+        ],
+        "rank": 1,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "travel",
+        "query": "Move departure to tomorrow",
+        "target": "#date",
+        "top3": [
+          "#cancel",
+          "#find",
+          "#receipt"
+        ],
+        "rank": 4,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "travel",
+        "query": "Pick a window seat",
+        "target": "#seat",
+        "top3": [
+          "#seat",
+          "#cancel",
+          "#find"
+        ],
+        "rank": 1,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "travel",
+        "query": "Download the invoice",
+        "target": "#receipt",
+        "top3": [
+          "#receipt",
+          "#ticket",
+          "#cancel"
+        ],
+        "rank": 1,
+        "estimated_tokens": 186
+      },
+      {
+        "app": "tasks",
+        "query": "Create task",
+        "target": "#create",
+        "top3": [
+          "#edit",
+          "#new",
+          "#create"
+        ],
+        "rank": 3,
+        "estimated_tokens": 179
+      },
+      {
+        "app": "tasks",
+        "query": "Mark this job as finished",
+        "target": "#close",
+        "top3": [
+          "#edit",
+          "#new",
+          "#close"
+        ],
+        "rank": 3,
+        "estimated_tokens": 179
+      },
+      {
+        "app": "tasks",
+        "query": "Reopen task",
+        "target": "#reopen",
+        "top3": [
+          "#reopen",
+          "#edit",
+          "#new"
+        ],
+        "rank": 1,
+        "estimated_tokens": 179
+      },
+      {
+        "app": "tasks",
+        "query": "Set the deadline",
+        "target": "#deadline",
+        "top3": [
+          "#deadline",
+          "#edit",
+          "#new"
+        ],
+        "rank": 1,
+        "estimated_tokens": 179
+      },
+      {
+        "app": "tasks",
+        "query": "Assign an owner",
+        "target": "#assign",
+        "top3": [
+          "#assign",
+          "#edit",
+          "#new"
+        ],
+        "rank": 1,
+        "estimated_tokens": 179
+      },
+      {
+        "app": "tasks",
+        "query": "Remove the entire workspace project",
+        "target": "#delete",
+        "top3": [
+          "#new",
+          "#delete",
+          "#edit"
+        ],
+        "rank": 2,
+        "estimated_tokens": 179
+      }
+    ]
+  },
+  "browser": {
+    "counts": {
+      "clean_pass": 4,
+      "defect_detected": 2,
+      "false_pass": 2,
+      "locator_break": 2,
+      "missing_control_detected": 2
+    },
+    "rows": [
+      {
+        "app": "travel",
+        "variant": "original",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "travel",
+        "variant": "cosmetic",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "travel",
+        "variant": "wrong",
+        "statuses": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "outcome": "defect_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "travel",
+        "variant": "negated",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "false_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "travel",
+        "variant": "renamed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "locator_break",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "travel",
+        "variant": "removed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "missing_control_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "tasks",
+        "variant": "original",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "tasks",
+        "variant": "cosmetic",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "clean_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "tasks",
+        "variant": "wrong",
+        "statuses": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "outcome": "defect_detected",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "tasks",
+        "variant": "negated",
+        "statuses": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "outcome": "false_pass",
+        "failure_kind": null
+      },
+      {
+        "app": "tasks",
+        "variant": "renamed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "locator_break",
+        "failure_kind": "timeout"
+      },
+      {
+        "app": "tasks",
+        "variant": "removed",
+        "statuses": [
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "outcome": "missing_control_detected",
+        "failure_kind": "timeout"
+      }
+    ]
+  }
+}

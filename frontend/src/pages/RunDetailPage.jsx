@@ -1,3 +1,4 @@
+import {SecurityResults} from '../components/SecurityAssessment';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -325,9 +326,9 @@ export default function RunDetailPage() {
     if(!active)return;
     let alive=true;
     const socket=connectRunSocket(runId,msg=>{
-      if(!alive || !/^(run|step)[.]/.test(msg.type || ''))return;
+      if(!alive || !/^(run|step|security)[.]/.test(msg.type || ''))return;
       setConnected(true);
-      setEvents(items=>[...items.slice(-39),{type:msg.type,title:msg.title,status:msg.status,time:new Date().toLocaleTimeString()}]);
+      setEvents(items=>[...items.slice(-39),{type:msg.type,title:msg.title || msg.category,status:msg.status,time:new Date().toLocaleTimeString()}]);
       fetchRun();
     },()=>{if(alive)setConnected(false);});
     const timer=setInterval(fetchRun,3500);
@@ -392,7 +393,8 @@ export default function RunDetailPage() {
         title={`Run ${runId.slice(0, 8)}…`}
         subtitle={
           <span className="flex items-center gap-2">
-            <Badge status={run?.status} />
+            {run?.security_assessment && !run.test_plan_id && run.status === 'passed'
+              ? <span>Assessment completed</span> : <Badge status={run?.status} />}
             <span className="text-muted">·</span>
             <span className="text-xs text-muted font-mono">{run?.browser || 'chromium'}</span>
             <span className="text-muted">·</span>
@@ -469,6 +471,7 @@ export default function RunDetailPage() {
           ))
         )}
 
+        <SecurityResults assessment={run?.security_assessment}/>
         {/* Artifacts & Evidence Gallery */}
         {artifacts.length>0 && <section className="evidence-gallery"><h2>Artifacts &amp; reports</h2><div>{artifacts.map(art=><ArtifactControl key={art.id} artifact={art}/>)}</div></section>}
       </div>

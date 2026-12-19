@@ -1,0 +1,72 @@
+[
+  {
+    "id": "shop", "split": "dev",
+    "buttons": {
+      "clear": "Remove coupon", "share": "Share basket", "buy": "Checkout",
+      "redeem": "Apply coupon", "save": "Save for later", "delivery": "Edit shipping address",
+      "remove": "Remove item", "add": "Add to basket"
+    },
+    "queries": [
+      ["Apply a coupon", "redeem"], ["Use my discount code", "redeem"],
+      ["Change shipping address", "delivery"], ["Pay for my order", "buy"],
+      ["Take this product out of my cart", "remove"], ["Remove the coupon", "clear"]
+    ],
+    "workflow": {"button": "redeem", "expected": "Discount applied", "wrong": "Coupon expired"}
+  },
+  {
+    "id": "mail", "split": "dev",
+    "buttons": {
+      "reply-all": "Reply to all", "compose": "New message", "bin": "Delete message",
+      "archive": "Archive thread", "draft": "Save draft", "send": "Send message",
+      "reply": "Reply to sender", "recover": "Restore deleted message"
+    },
+    "queries": [
+      ["Reply only to sender", "reply"], ["Send message", "send"],
+      ["Start writing an email", "compose"], ["Keep unfinished email for later", "draft"],
+      ["Recover trashed mail", "recover"], ["Archive thread", "archive"]
+    ],
+    "workflow": {"button": "send", "expected": "Message sent", "wrong": "Delivery failed"}
+  },
+  {
+    "id": "travel", "split": "validation",
+    "buttons": {
+      "cancel": "Cancel booking", "find": "Search trains", "receipt": "Download invoice",
+      "date": "Reschedule trip", "confirm": "Confirm booking", "seat": "Choose seat",
+      "ticket": "Download ticket", "undo": "Cancel changes"
+    },
+    "queries": [
+      ["Confirm booking", "confirm"], ["Get my boarding pass", "ticket"],
+      ["Cancel my booking", "cancel"], ["Move departure to tomorrow", "date"],
+      ["Pick a window seat", "seat"], ["Download the invoice", "receipt"]
+    ],
+    "workflow": {"button": "confirm", "expected": "Trip booked", "wrong": "No seats available"}
+  },
+  {
+    "id": "tasks", "split": "validation",
+    "buttons": {
+      "edit": "Edit task", "new": "Create project", "close": "Complete task",
+      "assign": "Assign owner", "create": "Create task", "reopen": "Reopen task",
+      "deadline": "Set due date", "delete": "Delete project"
+    },
+    "queries": [
+      ["Create task", "create"], ["Mark this job as finished", "close"],
+      ["Reopen task", "reopen"], ["Set the deadline", "deadline"],
+      ["Assign an owner", "assign"], ["Remove the entire workspace project", "delete"]
+    ],
+    "workflow": {"button": "close", "expected": "Task completed", "wrong": "Task pending"}
+  },
+  {
+    "id": "library", "split": "test",
+    "buttons": {
+      "search": "Search books", "cancel": "Cancel reservation", "hold": "Reserve book",
+      "return": "Return book", "pay": "Pay fine", "extend": "Renew loan",
+      "borrow": "Borrow book", "history": "View loan history"
+    },
+    "queries": [
+      ["Reserve book", "hold"], ["Extend my borrowing period", "extend"],
+      ["Check out a novel", "borrow"], ["Pay overdue fees", "pay"],
+      ["Cancel reservation", "cancel"], ["View loan history", "history"]
+    ],
+    "workflow": {"button": "hold", "expected": "Book reserved", "wrong": "Reservation refused"}
+  }
+]

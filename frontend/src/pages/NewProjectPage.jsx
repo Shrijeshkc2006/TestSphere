@@ -239,9 +239,8 @@ export default function NewProjectPage() {
 
   const canSubmit = Boolean(
     form.name.trim()
-    && uploadResult?.id
-    && uploadResult?.validation_status === 'valid'
-    && form.target_url.trim()
+    && (uploadResult?.id || form.target_url.trim())
+    && (!file || uploadResult?.validation_status === 'valid')
     && !uploading
     && !analyzing
   );
@@ -254,7 +253,7 @@ export default function NewProjectPage() {
       const res = await projectAnalysisApi.analyzeAndCreate({
         name: form.name.trim(),
         description: form.description.trim() || null,
-        upload_id: uploadResult.id,
+        upload_id: uploadResult?.id || null,
         target_url: form.target_url.trim(),
         force_create: forceCreate,
       });
@@ -284,7 +283,7 @@ export default function NewProjectPage() {
     <div className="main-area">
       <PageHeader
         title="New Project — Upload & Local Analysis"
-        subtitle="Provide your source code ZIP and running local application URL so TestSphere can validate, inspect, and understand your application before test planning."
+        subtitle="Provide a source ZIP, a running URL, or both. A running URL enables browser verification."
         back={() => navigate('/projects')}
       />
 
@@ -323,7 +322,7 @@ export default function NewProjectPage() {
                 </div>
               </div>
 
-              {/* Mandatory Input A: Source Code ZIP */}
+              {/* Source code ZIP */}
               <div
                 style={{
                   borderTop: '1px solid var(--border-subtle)',
@@ -332,9 +331,9 @@ export default function NewProjectPage() {
               >
                 <div className="flex items-center justify-between mb-2">
                   <label className="form-label" style={{ marginBottom: 0 }}>
-                    1. Source Code Archive (.zip) *
+                    1. Source Code Archive (.zip)
                   </label>
-                  <span className="text-xs text-muted">Mandatory</span>
+                  <span className="text-xs text-muted">ZIP or URL</span>
                 </div>
                 <p className="text-xs text-muted mb-3">
                   Upload a ZIP of your project root (or a nested top folder). Secret <code>.env</code> values are never extracted or stored.
@@ -350,7 +349,7 @@ export default function NewProjectPage() {
                 />
               </div>
 
-              {/* Mandatory Input B: Running Local Application URL */}
+              {/* Running application URL */}
               <div
                 style={{
                   borderTop: '1px solid var(--border-subtle)',
@@ -359,9 +358,9 @@ export default function NewProjectPage() {
               >
                 <div className="flex items-center justify-between mb-2">
                   <label className="form-label" htmlFor="proj-url" style={{ marginBottom: 0 }}>
-                    2. Running Application URL *
+                    2. Running Application URL
                   </label>
-                  <span className="text-xs text-muted">Mandatory</span>
+                  <span className="text-xs text-muted">ZIP or URL</span>
                 </div>
                 <div
                   className="text-xs text-muted mb-2 flex items-start gap-2"

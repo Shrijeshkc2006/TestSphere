@@ -561,9 +561,9 @@ def _merge_api_inventory(
 
 
 async def run_local_project_analysis(
-    zip_path: str,
-    zip_filename: str,
-    target_url: str,
+    zip_path: Optional[str],
+    zip_filename: Optional[str],
+    target_url: Optional[str],
     project_name_override: Optional[str] = None,
     *, imported_review_evidence=(),
 ) -> Dict[str, Any]:
@@ -571,18 +571,22 @@ async def run_local_project_analysis(
     Execute complete local static + read-only live Playwright project analysis
     using 0 AI API calls.
     """
-    extract_root = Path(tempfile.mkdtemp(prefix="ts_analyze_"))
-    try:
-        extraction = safe_extract_archive(zip_path, extract_root)
-        if not extraction["valid"]:
-            raise ValueError("; ".join(extraction["errors"]) or "Uploaded ZIP archive is invalid.")
-        static_data = analyze_source_directory(extract_root, extraction_meta=extraction)
-    finally:
-        shutil.rmtree(extract_root, ignore_errors=True)
+    static_data = {}
+    if zip_path:
+        extract_root = Path(tempfile.mkdtemp(prefix="ts_analyze_"))
+        try:
+            extraction = safe_extract_archive(zip_path, extract_root)
+            if not extraction["valid"]:
+                raise ValueError("; ".join(extraction["errors"]) or "Uploaded ZIP archive is invalid.")
+            static_data = analyze_source_directory(extract_root, extraction_meta=extraction)
+        finally:
+            shutil.rmtree(extract_root, ignore_errors=True)
 
     prioritized_candidates = list(dict.fromkeys(["/", *(r["path"] for r in static_data.get("routes", []) if r.get("path"))]))
-    live_data = await explore_live_app(target_url=target_url, candidate_routes=prioritized_candidates, max_pages=20)
-    match_validation = validate_zip_url_match(static_data, live_data)
+    live_data = await explore_live_app(target_url=target_url, candidate_routes=prioritized_candidates, max_pages=20) if target_url else {}
+    match_validation = validate_zip_url_match(static_data, live_data) if zip_path and target_url else {
+        "match_status": "single_source", "confidence": 0, "approved": False,
+        "summary": "Only one input was supplied. Source-to-live matching requires both a ZIP and URL."}
     dom_mapping = _build_source_dom_mapping(static_data, live_data)
 
     # Build enriched Component Explorer objects (hierarchy + live routes + elements + API callers)
@@ -679,7 +683,9 @@ async def run_local_project_analysis(
 
     # Limitations structure
     runtime_limitations = list(live_data.get("limitations") or [])
-    if not live_data.get("reachable"):
+    if not target_url:
+        runtime_limitations.insert(0, "Source-only analysis. Supply a running URL for browser evidence.")
+    elif not live_data.get("reachable"):
         runtime_limitations.insert(0, live_data.get("error") or "Running application could not be reached.")
     for p in live_data.get("pages") or []:
         if p.get("console_errors"):
@@ -812,8 +818,14 @@ async def run_local_project_analysis(
     report_data["metadata"]["blocked_mutations"] = live_data.get("blocked_mutations", 0)
     import hashlib
     from app.services.security_review import security_review
-    with open(zip_path, "rb") as archive:
-        digest = hashlib.file_digest(archive, "sha256").hexdigest()
+    digest = None
+    if zip_path:
+        with open(zip_path, "rb") as archive:
+            digest = hashlib.file_digest(archive, "sha256").hexdigest()
+    report_data["baseline_security_evidence"] = {
+        "documents": [p["security_observation"] for p in live_data.get("pages", []) if p.get("security_observation")],
+        "source": static_data.get("security_source", {}),
+    }
     report_data["security_review"] = security_review(report_data, digest, imported_review_evidence)
     report_data["overview"]["database_technologies"] = sorted({m["provider"] for m in enriched_db_models if m.get("provider")})
     return report_data

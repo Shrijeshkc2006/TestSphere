@@ -345,9 +345,9 @@ export default function PlanDetailPage() {
           <div className="flex items-center gap-2">
             {!editMode ? (
               <>
-                <button className="btn btn-secondary btn-sm" onClick={() => setEditMode(true)}>
+                {!plan?.execution_metadata?.strategy && <button className="btn btn-secondary btn-sm" onClick={() => setEditMode(true)}>
                   <Pencil size={12} /> Edit Steps
-                </button>
+                </button>}
                 {!isApproved && (
                   <button
                     className="btn btn-sm btn-success"

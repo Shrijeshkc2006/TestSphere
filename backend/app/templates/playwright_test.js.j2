@@ -13,11 +13,34 @@ function record(order, status, message, stack) {
   }
 }
 
+{% if approved_routes %}
+test.use({ serviceWorkers: 'block' });
+{% endif %}
 test.describe({{ plan_name | tojson }}, () => {
   test.setTimeout({{ total_timeout_ms }});
 
   {% for scenario in scenarios %}
   test({{ scenario.test_title | tojson }}, async ({ page, context }) => {
+    {% if approved_routes %}
+    const approvedOrigin = new URL({{ target_url | tojson }}).origin;
+    const routes = new Set({{ approved_routes | tojson }});
+    const responses = new Set();
+    let epoch = 0;
+    const requests = new WeakMap();
+    page.on('request', req => requests.set(req, epoch));
+    await context.routeWebSocket('**/*', socket => socket.close());
+    await context.route('**/*', route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method())) return route.abort();
+      if (req.isNavigationRequest() && (url.origin !== approvedOrigin || !routes.has(url.pathname) || url.search)) return route.abort();
+      return route.continue();
+    });
+    page.on('response', response => {
+      if (requests.get(response.request()) === epoch && response.request().method() === 'GET' && response.status() === 200)
+        responses.add(new URL(response.url()).pathname);
+    });
+    {% endif %}
     const consoleErrors = [];
     const failedRequests = [];
     function observePage(currentPage) {
@@ -61,7 +84,16 @@ test.describe({{ plan_name | tojson }}, () => {
 
       record(order, 'running');
       try {
-        await test.step('Step ' + order + ': ' + title, operation);
+        await test.step('Step ' + order + ': ' + title, async () => {
+          {% if approved_routes %}
+          const expectedRoute = {{ step_routes | tojson }}[order];
+          if (expectedRoute && action !== 'navigate') {
+            await expect(page).toHaveURL(url => url.origin === approvedOrigin && url.pathname === expectedRoute);
+          }
+          if (action === 'navigate' || action === 'click') { epoch++; responses.clear(); }
+          {% endif %}
+          await operation();
+        });
       } catch (error) {
         if (action === 'navigate') navigationFailed = true;
         blocked.set(order, error.message);
@@ -103,6 +135,25 @@ test.describe({{ plan_name | tojson }}, () => {
       await el.fill({{ (step.value or '') | tojson }}, { timeout: {{ step.timeout_ms or 10000 }} });
     });
 
+    {%- elif approved_routes and step.action_type == 'assert_email_constraint' %}
+    async () => {
+      const field = page.locator({{ step.selector | tojson }});
+      await expect(field).toBeVisible();
+      const rejects = await field.evaluate(element => {
+        const copy = element.cloneNode(false);
+        copy.value = 'invalid-email';
+        return copy.type === 'email' && copy.validity.typeMismatch;
+      });
+      expect(rejects).toBe(true);
+    });
+    {%- elif approved_routes and step.action_type == 'assert_heading' %}
+    async () => {
+      await expect(page.getByRole('heading', { name: {{ step.assertion | tojson }}, exact: true })).toBeVisible({ timeout: {{ step.timeout_ms }} });
+    });
+    {%- elif approved_routes and step.action_type == 'assert_response' %}
+    async () => {
+      await expect.poll(() => responses.has({{ step.assertion | tojson }}), { timeout: {{ step.timeout_ms }} }).toBe(true);
+    });
     {%- elif step.action_type == 'assert_text' %}
     async () => {
       {% if step.selector %}

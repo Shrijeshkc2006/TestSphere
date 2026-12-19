@@ -7,7 +7,8 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.models import User, Project, TestPlan, TestRun, StepResult, RunStatus
+from app.models import User, Project, TestPlan, TestRun, StepResult, RunStatus, SecurityAssessment, ProjectAnalysis, TestPlanStatus
+from app.security.engine import CATEGORIES
 from app.schemas import TestRunCreate, TestRunOut
 from app.auth import get_current_user
 from app.services.result_mapper import reconcile_expired_run
@@ -60,6 +61,11 @@ async def list_runs(
     return [TestRunOut.model_validate(r) for r in runs]
 
 
+@router.get("/security/categories")
+async def security_categories(current_user: User = Depends(get_current_user)):
+    return CATEGORIES
+
+
 @router.post("", response_model=TestRunOut, status_code=201)
 async def create_run(
     data: TestRunCreate,
@@ -75,6 +81,17 @@ async def create_run(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    categories = data.security_categories
+    analysis = None
+    if categories is not None or data.security_analysis_id is not None:
+        if not categories or len(set(categories)) != len(categories) or set(categories) - CATEGORIES.keys():
+            raise HTTPException(422, "Choose distinct supported security categories.")
+        analysis = await db.get(ProjectAnalysis, data.security_analysis_id) if data.security_analysis_id else None
+        if not analysis or analysis.project_id != project.id or analysis.status != "completed" or analysis.target_url != project.target_url:
+            raise HTTPException(409, "Select a completed intelligence snapshot for the current project and target.")
+        if data.generated_test_id:
+            raise HTTPException(422, "Select an approved functional plan or run the assessment alone.")
+    strategy = None
     # Verify plan belongs to project if provided
     if data.test_plan_id:
         plan_result = await db.execute(
@@ -84,12 +101,18 @@ async def create_run(
         if not plan:
             raise HTTPException(status_code=404, detail="Test plan not found")
 
-        from app.api.test_plans import enforce_plan_quality
+        if analysis and plan.status != TestPlanStatus.APPROVED:
+            raise HTTPException(422, "Approve the functional plan before combining it with a security assessment.")
+
+        from app.api.test_plans import enforce_plan_quality, approved_strategy, _load_plan_metadata
+        strategy = approved_strategy(plan, project.target_url, _load_plan_metadata(plan.id))
+        if strategy and data.generated_test_id:
+            raise HTTPException(422, 'Use the approved plan directly.')
         enforce_plan_quality(plan.id)
 
     # Pre-run Playwright connectivity verification when executing locally (no remote Redis worker)
     redis_up = settings.REDIS_AVAILABLE
-    if project.target_url and not redis_up:
+    if project.target_url and not redis_up and not strategy and not (analysis and not data.test_plan_id):
         probe = await asyncio.to_thread(
             check_target_reachable_via_playwright,
             project.target_url,
@@ -111,6 +134,9 @@ async def create_run(
         status=RunStatus.QUEUED,
     )
     db.add(run)
+    if analysis:
+        await db.flush()
+        db.add(SecurityAssessment(run_id=run.id, analysis_id=analysis.id, categories=categories))
     # A worker uses a separate connection and must be able to see the queued row.
     await db.commit()
 
@@ -177,6 +203,10 @@ async def get_run(
 
     run = await _get_run_or_404(run_id, current_user, db)
     result = TestRunOut.model_validate(run)
+    assessment = await db.get(SecurityAssessment,run.id)
+    if assessment:
+        result.security_assessment = dict(analysis_id=assessment.analysis_id, selected=assessment.categories,
+                                          completed=assessment.completed, result=assessment.result)
     report = next((a for a in run.artifacts if a.kind == ArtifactKind.REPORT_JSON), None)
     if report:
         try:

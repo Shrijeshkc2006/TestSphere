@@ -1,0 +1,69 @@
+.ts-overview {
+  --overview-edge: #ffffff17;
+  --overview-muted: #a6abbc;
+  font-family: "Geist", var(--font-sans, system-ui), sans-serif;
+}
+.ob-grid {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
+.ob-panel,.ts-overview .ledger-columns > section {
+  min-width:0;border:1px solid var(--overview-edge);border-radius:24px;background:#171921;color:#f5f5fa;
+}
+.ob-panel {padding:23px 25px}
+.ob-heading,.ob-axis {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ob-heading h2,.ts-overview .ledger-heading h2 {margin:0;font-size:17px;font-weight:600;letter-spacing:-.035em}
+.ob-heading > span,.ob-caption,.ob-axis {font-size:12px;color:var(--overview-muted)}
+.ob-activity {
+  grid-column:span 8;position:relative;isolation:isolate;overflow:hidden;
+  background:radial-gradient(ellipse at 75% 100%,#44406e 0%,transparent 66%),linear-gradient(120deg,#171a29,#22263e);
+}
+.ob-activity::before {
+  content:"";position:absolute;z-index:-1;inset:0;opacity:.19;
+  background-image:radial-gradient(#b4b6db .7px,transparent .8px);background-size:7px 7px;
+  mask-image:linear-gradient(140deg,transparent 24%,#000);
+}
+.ob-switch {display:flex;border-radius:22px;padding:3px;background:#10121db3;border:1px solid #ffffff20}
+.ob-switch button {background:transparent;color:#bcc0cd;cursor:pointer;padding:5px 13px;border:0;border-radius:20px;font:inherit;font-size:12px}
+.ob-switch button[aria-pressed=true] {background:#dadef5;color:#181a27}
+.ob-number,.ob-tile strong,.ob-gauge strong {font-weight:450;font-variant-numeric:tabular-nums;letter-spacing:-.065em;line-height:1.05}
+.ob-number {margin:18px 0 2px;font-size:clamp(38px,4vw,54px)}
+.ob-plot {position:relative;margin:10px 0 5px}
+.ob-plot svg {display:block;width:100%;height:120px}
+.ob-plot span {position:absolute;inset:0;display:grid;place-items:center;color:#d4d4eb;font-size:13px}
+.ob-axis {color:#c1c2d4;font-size:11px}
+.ob-outcomes {grid-column:span 4;background:linear-gradient(145deg,#222431,#14151d)}
+.ob-gauge {width:min(81%,240px);position:relative;margin:15px auto 12px}
+.ob-gauge svg {display:block;width:100%}
+.ob-gauge > div {position:absolute;inset:auto 0 0;text-align:center}
+.ob-gauge strong {display:block;font-size:clamp(32px,3vw,48px)}
+.ob-gauge small {color:var(--overview-muted);font-size:12px}
+.ob-outcome-list {display:grid;gap:6px}
+.ob-outcome-list > div {display:flex;align-items:center;gap:8px;color:#c7c9d5;font-size:12px}
+.ob-outcome-list i {width:7px;height:7px;border-radius:50%}
+.ob-outcome-list b {margin-left:auto;font-family:var(--font-mono,monospace);color:#f5f5fa}
+.ob-tile {grid-column:span 3;display:grid;gap:4px;text-decoration:none;background:linear-gradient(125deg,#20232d,#181a23);padding:18px 22px}
+.ob-tile .ob-heading {margin-bottom:9px;color:#b3c3ff}
+.ob-tile strong {font-size:clamp(29px,3vw,42px)}
+.ob-tile span {font-size:13px;color:#c6cad7}
+.ob-tile:nth-child(4) {background:linear-gradient(120deg,#aab7ff,#c7ceff);color:#171b35}
+.ob-tile:nth-child(4) :is(span,.ob-heading) {color:#343953}
+.ob-tile:last-child .ob-heading {color:#ffb383}
+.ob-tile:is(a):hover {border-color:#b5baff;transform:translateY(-2px)}
+.ts-overview .ledger-columns {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.ts-overview .ledger-columns > section {padding:22px;background:#171921}
+.ts-overview .ledger-heading a {font-size:12px;color:#bdc6ff}
+.ts-overview .console-demo {border-radius:18px}
+@media(max-width:900px) {
+  .ob-activity {grid-column:span 7}.ob-outcomes {grid-column:span 5}
+  .ob-panel {padding:18px}.ob-tile {padding:16px}
+}
+@media(max-width:680px) {
+  .ob-grid,.ts-overview .ledger-columns {gap:10px}
+  .ob-activity,.ob-outcomes {grid-column:1/-1}
+  .ob-tile {grid-column:span 6}.ts-overview .ledger-columns {grid-template-columns:minmax(0,1fr)}
+  .ob-panel,.ts-overview .ledger-columns > section {border-radius:19px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .ob-panel {animation:overview-arrive .4s ease-out both;transition:transform .18s,border-color .18s}
+  .ob-plot path {animation:overview-fade .45s ease-out}
+  @keyframes overview-arrive {from {opacity:0;transform:translateY(7px)}}
+  @keyframes overview-fade {from {opacity:0}}
+}

@@ -1,3 +1,4 @@
+import StrategyReview from '../components/StrategyReview';
 import PlanFilm from '../components/PlanFilm';
 import BrowserSimulation from '../components/BrowserSimulation';
 import { useState, useRef, useEffect } from 'react';
@@ -96,7 +97,7 @@ function StepRow({ step, index, onChange, onDelete }) {
 export default function NewPlanPage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
-  const [mode, setMode] = useState('ai'); // 'ai' | 'manual'
+  const [mode, setMode] = useState('auto');
   const [name, setName] = useState('');
   const [requirements, setRequirements] = useState('');
   const [loading, setLoading] = useState(false);
@@ -209,14 +210,15 @@ export default function NewPlanPage() {
     <div className="main-area">
       <PageHeader
         title="New Test Plan"
-        subtitle="Describe a user journey or build its browser actions step by step."
+        subtitle="Generate a strategy from project evidence or write your own test."
         back={() => navigate(`/projects/${projectId}`)}
       />
 
-      <div className="page-content"><div className="plan-studio"><div>
+      <div className="page-content"><div className="plan-studio" style={mode === 'auto' ? {gridTemplateColumns: 'minmax(0, 1fr)'} : undefined}><div>
         {/* Generation Mode Selector */}
         <div className="plan-switch flex gap-2 mb-5">
           {[
+            { id: 'auto', icon: ShieldCheck, label: 'Autonomous strategy' },
             { id: 'ai', icon: Sparkles, label: 'Write a requirement' },
             { id: 'manual', icon: FileText, label: 'Build steps manually' },
           ].map(m => {
@@ -235,7 +237,7 @@ export default function NewPlanPage() {
           })}
         </div>
 
-        <div className="card" style={{ padding: '24px' }}>
+        {mode === 'auto' ? <StrategyReview key={projectId} projectId={projectId} onApproved={id => navigate(`/plans/${id}`)} /> : <div className="card" style={{ padding: '24px' }}>
           {error && <Alert type="error" style={{ marginBottom: 16 }}>{error}</Alert>}
 
           {/* Plan Name */}
@@ -451,7 +453,7 @@ export default function NewPlanPage() {
               </button>
             </div>
           )}
-        </div></div>
+        </div>}</div>
         {mode==='ai' ? <div className="studio-monitor">
           {projectAnalysis && (
             <div
@@ -480,7 +482,7 @@ export default function NewPlanPage() {
             <summary>Try the example in a browser simulation</summary>
             <BrowserSimulation />
           </details>}
-        </div> : <aside className="plan-outline"><span>PLAN OUTLINE</span><h2>{name || 'Untitled plan'}</h2>
+        </div> : mode === 'auto' ? null : <aside className="plan-outline"><span>PLAN OUTLINE</span><h2>{name || 'Untitled plan'}</h2>
           {steps.length ? <ol>{steps.map((s,i)=><li key={i}><strong>{s.title}</strong><small>{s.action_type}</small></li>)}</ol> : <p>{mode==='ai'?'Generated steps will appear here for review.':'Add a step to start building your browser journey.'}</p>}
         </aside>}</div></div>
     </div>

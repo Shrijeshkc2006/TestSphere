@@ -188,6 +188,7 @@ export const plansApi = {
 
 // ── Test Runs ────────────────────────────────────────────────────────────────
 export const runsApi = {
+  securityCategories: () => get('/api/test-runs/security/categories'),
   listForProject: (projectId, limit = 20, offset = 0) =>
     get(`/api/test-runs/project/${projectId}?limit=${limit}&offset=${offset}`),
   create:  (data) => post('/api/test-runs', { ...runDefaults(), ...data }),
@@ -248,3 +249,10 @@ export function connectRunSocket(runId, onMessage, onClose) {
 
 export { ApiError };
 export default { authApi, projectsApi, uploadsApi, plansApi, runsApi, artifactsApi };
+
+export const autonomousApi = {
+  latest: project => get(`/api/projects/${project}/strategies/latest`),
+  generate: project => post(`/api/projects/${project}/strategies`, {}, { timeoutMs: 150000 }),
+  review: (project, strategy, action, data) =>
+    post(`/api/projects/${project}/strategies/${strategy}/${action}`, data),
+};

@@ -417,6 +417,8 @@ def analyze_source_directory(
     ):
         package_manager = "pip"
 
+    from app.security.source import pinned_packages, source_indicators
+    security_source = {"indicators": [], "packages": [], "files_reviewed": 0}
     # First pass: manifests, lockfiles, README, HTML shells, DB schemas
     for fpath in files:
         rel = fpath.relative_to(project_root).as_posix()
@@ -436,6 +438,9 @@ def analyze_source_directory(
                 if line and not line.startswith("#") and "=" in line:
                     env_var_names.add(line.split("=", 1)[0].strip())
 
+        if lower_name in ("package-lock.json", "requirements.txt") and len(security_source["packages"]) < 1000:
+            remaining = 1000 - len(security_source["packages"])
+            security_source["packages"].extend(pinned_packages(lower_name, _read_text_safe(fpath))[:remaining])
         if lower_name == "package.json":
             content = _read_text_safe(fpath)
             try:
@@ -634,6 +639,10 @@ def analyze_source_directory(
         if not content:
             continue
 
+        if not is_test_file:
+            security_source["files_reviewed"] += 1
+            if len(security_source["indicators"]) < 240:
+                security_source["indicators"].extend(source_indicators(rel, content))
         for env_m in _ENV_REF_RE.finditer(content):
             env_var_names.add(env_m.group(1))
 
@@ -1102,6 +1111,7 @@ def analyze_source_directory(
             key_files.append(rel)
 
     return {
+        "security_source": security_source,
         "project_name": chosen_name,
         "description": project_desc,
         "readme_title": readme_title,
