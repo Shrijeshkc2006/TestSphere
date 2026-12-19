@@ -2,23 +2,37 @@
 
 # 🧪 TestSphere
 
-### AI-Powered Automated Web Testing Platform
+### AI-Powered Web Application Intelligence & Automated Testing Platform
 
-**Transform natural-language testing requirements into structured test plans and automated browser tests.**
+**Analyze applications. Generate intelligent test plans. Automate browser testing. Discover potential issues.**
 
-Build smarter. Test faster. Ship with confidence.
+Transform source code, live websites and natural-language requirements into structured, executable and evidence-backed testing workflows.
 
 <br/>
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![Playwright](https://img.shields.io/badge/Playwright-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
 <br/>
 
-**AI Planning • Browser Automation • Background Execution • Test Reporting**
+![Status](https://img.shields.io/badge/Status-Active%20Development-success)
+![AI](https://img.shields.io/badge/AI-Enabled-blueviolet)
+![Automation](https://img.shields.io/badge/Automation-Playwright-green)
+![Platform](https://img.shields.io/badge/Platform-Web-blue)
+
+<br/>
+
+[Overview](#-overview) •
+[Features](#-key-features) •
+[Architecture](#-system-architecture) •
+[Installation](#-getting-started) •
+[Benchmarks](#-ai-benchmarking) •
+[Roadmap](#-development-roadmap)
 
 </div>
 
@@ -27,22 +41,25 @@ Build smarter. Test faster. Ship with confidence.
 ## 📌 Table of Contents
 
 - [Overview](#-overview)
-- [The Problem](#-the-problem)
+- [Problem Statement](#-problem-statement)
 - [Our Solution](#-our-solution)
 - [Key Features](#-key-features)
-- [How It Works](#-how-it-works)
+- [Project Intelligence Engine](#-project-intelligence-engine)
+- [AI-Powered Test Planning](#-ai-powered-test-planning)
+- [Autonomous Test Planning](#-autonomous-test-planning)
+- [Security Assessment](#-security-assessment)
 - [System Architecture](#-system-architecture)
+- [Testing Workflow](#-testing-workflow)
 - [Technology Stack](#-technology-stack)
 - [Project Structure](#-project-structure)
 - [Getting Started](#-getting-started)
 - [Environment Configuration](#-environment-configuration)
-- [Running the Application](#-running-the-application)
-- [Testing Workflow](#-testing-workflow)
 - [Example Use Case](#-example-use-case)
 - [API Documentation](#-api-documentation)
-- [Security Considerations](#-security-considerations)
+- [AI Benchmarking](#-ai-benchmarking)
+- [Security and Privacy](#-security-and-privacy)
 - [Current Limitations](#-current-limitations)
-- [Future Roadmap](#-future-roadmap)
+- [Development Roadmap](#-development-roadmap)
 - [Contributing](#-contributing)
 - [Author](#-author)
 - [License](#-license)
@@ -51,301 +68,646 @@ Build smarter. Test faster. Ship with confidence.
 
 ## 🚀 Overview
 
-**TestSphere** is an AI-powered web testing platform designed to simplify and automate the software testing process.
+**TestSphere** is an AI-powered web application intelligence and automated testing platform designed to simplify the software testing lifecycle through artificial intelligence, static code analysis, browser automation and evidence-based test generation.
 
-Traditional web testing often requires testers to manually identify test scenarios, write automation scripts, configure browser automation tools, execute tests, and interpret failures.
+TestSphere allows developers, QA engineers and software teams to analyze applications, generate structured test plans, execute automated browser tests and investigate testing failures through a unified platform.
 
-TestSphere aims to streamline this process by allowing users to describe their testing requirements in natural language.
+The platform combines source code understanding with live browser exploration to provide application-specific context for AI-generated tests.
 
-The platform uses AI-assisted test planning and browser automation technologies to turn these requirements into structured test scenarios and executable browser tests.
+Users can provide:
 
-The goal is to make automated testing more accessible to developers, students, QA engineers, and teams that want to improve their software testing workflows.
+- A running web application URL
+- A source code ZIP archive
+- Both source code and a running application
+- Natural-language testing requirements
+
+TestSphere processes the available information to understand the application's structure, identify functionality, discover interactive elements and generate executable testing workflows.
 
 ### 🎯 Project Vision
 
-> Make reliable automated web testing more accessible by bridging the gap between natural-language requirements and executable browser tests.
+To build an intelligent software testing platform capable of understanding web applications, identifying testing opportunities, generating reliable test scenarios and reducing the manual effort required for software quality assurance.
 
 ### Project Information
 
 | Attribute | Details |
 |---|---|
 | Project Name | TestSphere |
-| Category | AI / Software Testing / Test Automation |
+| Domain | Artificial Intelligence and Software Testing |
 | Application Type | Full-Stack Web Application |
-| Frontend | React + Vite |
-| Backend | Python + FastAPI |
-| AI Orchestration | LangChain / LangGraph |
+| Architecture | Modular Client-Server Architecture |
+| AI Integration | Groq and Google Gemini |
 | Browser Automation | Playwright |
-| Background Processing | Celery + Redis |
-| Database | PostgreSQL |
-| Project Status | MVP development and stabilization |
-| Primary Objective | AI-assisted automated web testing |
+| Backend | FastAPI |
+| Frontend | React + Vite |
+| Database | SQLite / PostgreSQL |
+| Background Processing | Celery + Redis / Local Background Execution |
+| Development Status | Active Development |
 
 ---
 
-## ❗ The Problem
+## ❗ Problem Statement
 
-Software testing is essential for maintaining application quality, but creating and maintaining automated tests can be time-consuming.
+Software testing remains one of the most resource-intensive stages of the software development lifecycle.
 
-Traditional testing workflows introduce several challenges.
+Traditional testing approaches frequently require extensive manual effort, specialised automation knowledge and continuous maintenance.
 
 ### 1. Manual Test Planning
 
-Testers must interpret requirements, identify edge cases, and manually create test scenarios.
+Developers and QA engineers must manually understand application functionality, identify testing scenarios and prepare detailed test cases.
 
 ### 2. Automation Complexity
 
-Writing browser automation scripts requires familiarity with testing frameworks, selectors, assertions, and asynchronous execution.
+Writing and maintaining browser automation scripts requires knowledge of testing frameworks, selectors, synchronization and application behaviour.
 
-### 3. Fragmented Tooling
+### 3. Limited Application Understanding
 
-Test planning, script generation, execution, logging, and reporting often involve separate tools and workflows.
+Generic AI-generated test cases can contain incorrect selectors, nonexistent routes and unsupported assumptions about application behaviour.
 
-### 4. Difficult Failure Analysis
+### 4. Frequent UI Changes
 
-When an automated test fails, developers need useful error messages, execution logs, and contextual information to identify the problem.
+Changes in application structure, element identifiers and page layouts can break existing automation scripts.
 
-### 5. Repetitive Testing Work
+### 5. Fragmented Testing Tools
 
-Repeatedly writing similar test cases for forms, authentication flows, navigation, and other common web features consumes development time.
+Functional testing, application analysis, security assessment, execution monitoring and reporting often require separate tools.
 
-TestSphere aims to address these challenges through an integrated AI-assisted testing workflow.
+### 6. Difficult Failure Analysis
+
+Identifying whether a test failed because of an application defect, incorrect selector, network issue or generated test error can require significant investigation.
 
 ---
 
 ## 💡 Our Solution
 
-TestSphere brings multiple stages of web testing into one platform.
+TestSphere brings application analysis, intelligent test generation, browser automation and reporting into a single testing platform.
 
-Instead of starting by writing automation code manually, a user can describe what needs to be tested.
+The system extracts relevant information from the target application before generating test scenarios.
 
-For example:
+This helps provide AI models with application-specific evidence and reduces reliance on unsupported assumptions.
 
-> Test the login page with valid and invalid credentials, verify form validation, confirm successful redirection to the dashboard, and check that unauthenticated users cannot access protected pages.
+```mermaid
+flowchart LR
+    A[Application Input] --> B[Application Analysis]
+    B --> C[AI Test Planning]
+    C --> D[Automated Execution]
+    D --> E[Results and Reports]
+```
 
-TestSphere is designed to process this request through the following stages:
+### Core Objectives
 
-1. **Requirement Analysis:** Interpret the user's testing objectives.
-2. **AI Test Planning:** Generate structured test scenarios and expected outcomes.
-3. **Test Review:** Allow users to inspect the proposed test plan before execution, where supported.
-4. **Test Generation:** Generate browser automation scripts using Playwright.
-5. **Execution:** Run the generated tests against an authorized target application.
-6. **Monitoring:** Track execution status and progress.
-7. **Reporting:** Present test outcomes and available diagnostic information.
-
-The objective is to reduce repetitive manual work while retaining human oversight over test execution.
+- Reduce manual test preparation.
+- Improve the relevance of generated test cases.
+- Provide application-aware AI test generation.
+- Simplify browser automation.
+- Identify unsupported testing assumptions.
+- Improve testing visibility and traceability.
+- Support evidence-based security assessment.
+- Establish measurable AI evaluation infrastructure.
 
 ---
 
 ## ✨ Key Features
 
-The following describes the intended capabilities of TestSphere. Actual availability depends on the functionality implemented and verified in the current build.
+### 🧠 1. Project Intelligence Engine
 
-### 🤖 1. AI-Powered Test Planning
+Automatically extracts and organizes structural information from the target application.
 
-Use natural language to describe testing requirements.
+- Source code analysis
+- Application route discovery
+- Component hierarchy analysis
+- API endpoint identification
+- Database model discovery
+- Feature identification
+- UI element inventory
+- Source-to-browser relationship mapping
+- Application intelligence reports
 
-The AI planning workflow is designed to convert these requirements into structured test scenarios.
+### 🤖 2. AI-Powered Test Generation
 
-Potential outputs include:
+Converts natural-language testing requirements into structured test plans.
 
-- Test objectives.
-- Individual test steps.
-- Expected outcomes.
-- Positive and negative test cases.
-- Validation scenarios.
-- Potential edge cases.
+- Context-aware test generation
+- Positive and negative test scenarios
+- Structured AI responses
+- Application-specific test steps
+- Expected outcome generation
+- Assertion generation
+- Priority classification
+- Test case validation
 
-**Benefit:** Reduces the effort required to translate requirements into an initial test plan.
+### 🌐 3. Live Browser Exploration
 
-### 🧠 2. AI Workflow Orchestration
+Uses Playwright to inspect running applications and collect browser evidence.
 
-LangChain and LangGraph support the AI workflow.
+- DOM inspection
+- Interactive element discovery
+- Form identification
+- Button and input detection
+- Link and route exploration
+- Accessible element information
+- Selector identification
+- Observed browser requests
 
-They can be used to organize tasks such as:
+### 🔍 4. Intelligent Context Selection
 
-- Processing testing requirements.
-- Generating structured plans.
-- Coordinating multiple stages of a workflow.
-- Validating intermediate outputs.
-- Preparing test-generation inputs.
+Selects relevant application information before sending requests to the configured AI provider.
 
-The precise workflow depends on the implementation in the current repository.
+- Requirement-based relevance scoring
+- Relevant route selection
+- Feature matching
+- Selector prioritisation
+- Context deduplication
+- Prompt token budgeting
+- Application evidence filtering
 
-### 🧩 3. Automated Test Generation
+### ⚙️ 5. Automated Browser Testing
 
-TestSphere is designed to convert approved test scenarios into browser automation scripts.
+Generates and executes Playwright automation scripts from approved test plans.
 
-The architecture uses:
+Supported operations include:
 
-- **Jinja2** for template-based test generation.
-- **Playwright** for browser automation.
-- **Python** for backend orchestration.
+- Page navigation
+- Button clicks
+- Input field interactions
+- Dropdown selection
+- Checkbox operations
+- Element visibility assertions
+- Text assertions
+- URL assertions
+- Screenshots
+- Conditional waiting
 
-This approach aims to generate repeatable tests without requiring users to manually write every browser interaction.
+### ✅ 6. Test Plan Quality Validation
 
-Generated scripts should be reviewed and validated before execution, especially when they interact with external applications.
+Evaluates generated test plans before execution.
 
-### 🌐 4. Browser Automation
+- Duplicate test case detection
+- Missing assertion detection
+- Unverified selector identification
+- Invalid navigation detection
+- Incorrect form submission detection
+- Unsupported verification detection
+- Missing precondition warnings
+- Test case consistency checks
 
-Playwright provides browser automation capabilities.
+### ⚡ 7. Background Test Execution
 
-Depending on the generated test and configured browser environment, automation can perform actions such as:
+Supports asynchronous test execution through multiple execution modes.
 
-- Navigating to a webpage.
-- Locating page elements.
-- Filling input fields.
-- Clicking buttons.
-- Submitting forms.
-- Verifying visible content.
-- Checking navigation behavior.
-- Evaluating assertions.
+- Celery worker integration
+- Redis-backed task processing
+- Local background execution
+- Execution timeout management
+- Step-level progress tracking
+- Test cancellation
+- Failure tracking
+- Execution dependency handling
 
-### ⚡ 5. Asynchronous Test Execution
+### 📊 8. Detailed Test Reporting
 
-Automated browser tests may take longer than ordinary API requests.
+Provides structured reports to help users understand testing outcomes.
 
-TestSphere's architecture uses Celery and Redis to support background task processing.
+- Passed and failed tests
+- Skipped execution steps
+- Step-level results
+- Execution duration
+- Error messages
+- Failure classification
+- Screenshots and available artifacts
+- HTML reports
+- JSON reports
+- Project analysis history
 
-This design allows longer-running test execution to be separated from the request-response lifecycle of the API.
+### 🔐 9. Authentication and Project Management
 
-When configured, the system can use background workers to process test jobs and report their outcomes.
+- User registration
+- JWT-based authentication
+- Password hashing
+- Project ownership checks
+- Project management
+- Test plan management
+- Execution history
+- Artifact management
 
-### 📡 6. Execution Status Updates
+### 🎨 10. Interactive Testing Dashboard
 
-The architecture includes WebSocket-based communication for real-time status updates.
+A React-based interface for managing the complete testing workflow.
 
-This can support a more responsive interface by allowing execution progress to be communicated without repeatedly polling the backend.
-
-The actual behavior depends on the WebSocket implementation and frontend integration.
-
-### 📊 7. Test Results and Reporting
-
-TestSphere is designed to collect and present execution results.
-
-Useful reporting information can include:
-
-- Overall execution status.
-- Individual test outcomes.
-- Failure messages.
-- Execution logs.
-- Screenshots, when captured.
-- Other diagnostic artifacts produced during execution.
-
-The availability of individual report types depends on the implemented execution and reporting pipeline.
-
-### 🗄️ 8. Persistent Storage
-
-PostgreSQL is part of the intended architecture for structured application data.
-
-Depending on the implemented database models, persistent storage can support test plans, execution records, and test results.
-
-### 🐳 9. Containerized Infrastructure
-
-Docker and Docker Compose can be used to simplify the local setup of infrastructure services such as PostgreSQL and Redis.
-
-This helps reduce differences between development environments.
+- Project overview
+- Testing dashboards
+- Application intelligence reports
+- Test plan review
+- Execution monitoring
+- Test result visualization
+- Artifact downloads
+- Testing history
 
 ---
 
-## 🔄 How It Works
+## 🧠 Project Intelligence Engine
 
-TestSphere follows a multi-stage testing pipeline.
+The Project Intelligence Engine is one of the central components of TestSphere.
+
+It creates a structured representation of the target application using available source code and live browser evidence.
+
+The analysis stage operates locally without requiring external AI API calls.
 
 ```mermaid
 flowchart TD
-    A["User enters testing requirements"] --> B["React Frontend"]
-    B --> C["FastAPI Backend"]
-    C --> D["AI Planning Workflow"]
-    D --> E["Structured Test Plan"]
-    E --> F["User Reviews Test Plan"]
-    F --> G["Test Generation"]
-    G --> H["Jinja2 Templates"]
-    H --> I["Playwright Test Scripts"]
-    I --> J["Background Execution"]
-    J --> K["Celery Worker"]
-    K --> L["Browser Automation"]
-    L --> M["Execution Results"]
-    M --> N["PostgreSQL Storage"]
-    M --> O["Status and Reporting"]
-    O --> P["Frontend Results Interface"]
+    A[Source Code ZIP] --> C[Static Analysis Engine]
+    B[Running Application URL] --> D[Live Browser Explorer]
+
+    C --> E[Routes and Components]
+    C --> F[API and Database Models]
+
+    D --> G[DOM and UI Elements]
+    D --> H[Observed Navigation]
+
+    E --> I[Application Evidence Mapping]
+    F --> I
+    G --> I
+    H --> I
+
+    I --> J[Project Intelligence Report]
+    J --> K[AI Test Planning]
 ```
 
-*This diagram represents the intended end-to-end architecture. Not every stage has been independently verified in the current build.*
+### Static Source Code Analysis
 
-### Step 1: Requirement Submission
+The static analyzer examines supported source files to identify application structure and relationships.
 
-The user describes the desired testing behavior through the frontend.
+| Analysis Category | Information Extracted |
+|---|---|
+| Framework Detection | Recognised application technologies |
+| Route Analysis | Application routes and page structure |
+| Component Analysis | Components and relationships |
+| API Analysis | Endpoint paths and HTTP methods |
+| Database Analysis | Recognised models and relationships |
+| Feature Analysis | Potential application functionality |
+| Selector Analysis | Source-level UI identifiers |
 
-The frontend sends the request to the FastAPI backend.
+### Live Application Analysis
 
-### Step 2: AI-Based Planning
+The browser exploration engine collects evidence from reachable application pages.
 
-The backend passes the requirements into the configured AI workflow.
+| Analysis Category | Information Extracted |
+|---|---|
+| DOM Inspection | Visible and interactive elements |
+| Form Analysis | Input fields and submission controls |
+| Navigation | Discovered links and destinations |
+| Selector Analysis | Element identification strategies |
+| Network Observation | Observed endpoint requests |
+| Accessibility Information | Roles and accessible names |
 
-The planning stage produces structured test scenarios for the requested functionality.
+### Source Code and Browser Matching
 
-### Step 3: Plan Review
+When both source code and a running URL are provided, TestSphere compares available evidence to determine whether they represent the same application.
 
-The generated test plan is presented for inspection.
+The matching process considers:
 
-Where approval controls are implemented, the user can review the plan before authorizing execution.
+- Route similarities
+- UI element identifiers
+- Application structure
+- Source-to-DOM relationships
+- Recognised application features
 
-### Step 4: Script Generation
+This helps identify potential mismatches before generating test plans.
 
-The test-generation stage converts approved scenarios into Playwright-compatible Python scripts.
+### Supported Project Input Modes
 
-Jinja2 templates can provide a consistent structure for the generated scripts.
+| Input Mode | Static Analysis | Live Analysis | Browser Execution |
+|---|:---:|:---:|:---:|
+| URL Only | ❌ | ✅ | ✅ |
+| ZIP Only | ✅ | ❌ | Requires running URL |
+| ZIP + URL | ✅ | ✅ | ✅ |
 
-### Step 5: Background Execution
+> Static analysis identifies potential functionality. Live browser evidence helps establish which functionality is actually observable.
 
-When background processing is configured, a test job can be submitted for execution by a Celery worker using Redis as its message broker.
+---
 
-The worker runs the browser automation against the specified target.
+## 🤖 AI-Powered Test Planning
 
-### Step 6: Result Collection
+TestSphere integrates language models with application-specific context to generate structured and executable test plans.
 
-The execution pipeline collects the available outcomes and diagnostic information.
+### Supported AI Providers
 
-PostgreSQL can store structured results when persistence is configured.
+| Provider | Integration | Status |
+|---|---|---|
+| Groq | OpenAI-compatible API | Primary |
+| Google Gemini | Google Generative AI SDK | Supported |
 
-### Step 7: Reporting
+The application uses direct provider integrations and custom Python orchestration.
 
-The frontend presents the available status updates and final test outcomes to the user.
+### AI Planning Pipeline
+
+```mermaid
+flowchart TD
+    A[User Requirements] --> B[Requirement Processing]
+    C[Project Intelligence] --> D[Context Selection]
+    E[Live DOM Evidence] --> D
+
+    B --> F[Prompt Assembly]
+    D --> F
+
+    F --> G[Token Budget Management]
+    G --> H[AI Provider]
+    H --> I[Structured Response]
+
+    I --> J[Schema Validation]
+    J --> K[Selector Verification]
+    K --> L[Test Quality Assessment]
+    L --> M[Human Review]
+    M --> N[Approved Test Plan]
+```
+
+### Context-Aware Generation
+
+Before generating test cases, the system selects relevant application evidence such as:
+
+- Available application routes
+- Relevant application features
+- High-confidence selectors
+- Component relationships
+- Available form controls
+- Observed API endpoints
+- Authentication requirements
+- Known application uncertainties
+
+### Token Budget Management
+
+Large application inventories can exceed model context limits and increase inference costs.
+
+TestSphere implements:
+
+- Relevance-based context selection
+- Estimated token counting
+- Context prioritisation
+- Duplicate information removal
+- Bounded prompt construction
+- Configurable generation settings
+
+### Example AI-Generated Test Case
+
+The following is an illustrative representation of a generated test case.
+
+```json
+{
+  "id": "TC-001",
+  "name": "Verify invalid login credentials",
+  "priority": "high",
+  "test_type": "negative",
+  "steps": [
+    {
+      "order": 1,
+      "action_type": "navigate",
+      "value": "http://localhost:3000/login"
+    },
+    {
+      "order": 2,
+      "action_type": "fill",
+      "selector": "#email",
+      "value": "test@example.com"
+    },
+    {
+      "order": 3,
+      "action_type": "fill",
+      "selector": "#password",
+      "value": "invalid-password"
+    },
+    {
+      "order": 4,
+      "action_type": "click",
+      "selector": "#login-button"
+    },
+    {
+      "order": 5,
+      "action_type": "assert_visible",
+      "selector": "#error-message"
+    }
+  ],
+  "expected_result": "An authentication error is displayed."
+}
+```
+
+---
+
+## 🧩 Autonomous Test Planning
+
+> **Development Feature:** Available in the local development implementation. Check for `backend/app/api/autonomous.py` in your checkout.
+
+Autonomous Test Planning allows TestSphere to identify potential testing scenarios directly from application intelligence, with optional user-provided requirements.
+
+The system uses collected application evidence to propose testing strategies and executable scenarios.
+
+### Capabilities
+
+- Automatic testing opportunity identification
+- Application feature classification
+- Evidence-backed test case generation
+- Structured testing strategies
+- Individual test case review
+- Editable test scenarios
+- Local validation
+- Category-based approval
+- Approved execution snapshots
+
+### Autonomous Planning Workflow
+
+```mermaid
+flowchart TD
+    A[Project Intelligence] --> B[Application Evidence Catalog]
+    B --> C[AI Strategy Generation]
+    C --> D[Generated Test Scenarios]
+    D --> E[Local Validation]
+
+    E --> F{Review Decision}
+
+    F -->|Approve| G[Approved Test Plan]
+    F -->|Modify| H[Edit Test Cases]
+    F -->|Reject| I[Excluded Scenarios]
+
+    H --> E
+    G --> J[Playwright Execution]
+    J --> K[Execution Report]
+```
+
+Human approval remains part of the execution workflow.
+
+Rejected and unapproved scenarios remain untested.
+
+---
+
+## 🛡️ Security Assessment
+
+> **Development Feature:** Available in the local development implementation. Check for `backend/app/security/engine.py` in your checkout.
+
+TestSphere includes an evidence-based security assessment module for examining selected application security configurations.
+
+The module evaluates information collected during application analysis and presents findings through structured reports.
+
+### Assessment Categories
+
+| Category | Assessment Scope |
+|---|---|
+| Security Headers | Selected HTTP security configuration indicators |
+| Content Security Policy | Observed CSP configuration |
+| Session Security | Selected cookie security attributes |
+| CORS Configuration | Observed cross-origin policy indicators |
+| Information Disclosure | Selected sensitive information indicators |
+| Source Code Review | Selected configuration and credential indicators |
+
+### Security Assessment Features
+
+- Category-based assessment selection
+- Evidence-based findings
+- Verification status tracking
+- Structured security reports
+- Standalone security assessment
+- Combined functional and security reporting
+
+### Assessment Workflow
+
+```mermaid
+flowchart TD
+    A[Application Evidence] --> B[Security Assessment Engine]
+    B --> C[Configuration Review]
+    B --> D[Source Evidence Review]
+    B --> E[Browser Evidence Review]
+
+    C --> F[Finding Classification]
+    D --> F
+    E --> F
+
+    F --> G[Security Assessment Report]
+```
+
+> Security assessment results describe the evidence available to TestSphere. They do not establish comprehensive security coverage or replace a professional security audit.
 
 ---
 
 ## 🏗️ System Architecture
 
-TestSphere uses a modular architecture intended to separate presentation, API processing, AI orchestration, browser automation, and infrastructure services.
+TestSphere follows a modular architecture separating the frontend, backend, application analysis, AI generation, browser execution and persistent storage.
 
-| Layer | Technology | Responsibility |
-|---|---|---|
-| Presentation | React | User interface and interactions |
-| Frontend Tooling | Vite | Development server and production builds |
-| API Layer | FastAPI | HTTP endpoints and backend coordination |
-| AI Integration | LangChain | LLM integration and workflow components |
-| Workflow Orchestration | LangGraph | Coordination of AI workflow stages |
-| AI Model | Gemini, when configured | Natural-language understanding and generation |
-| Template Engine | Jinja2 | Structured test-script generation |
-| Browser Automation | Playwright | Browser interactions and assertions |
-| Background Tasks | Celery | Asynchronous job execution |
-| Message Broker | Redis | Background task messaging |
-| Database | PostgreSQL | Structured persistent storage |
-| Live Communication | WebSockets | Execution status communication |
-| Containerization | Docker Compose | Local infrastructure orchestration |
+```mermaid
+flowchart TD
+    A[User] --> B[React Frontend]
+    B --> C[FastAPI Backend]
 
-### Architectural Design Goals
+    C --> D[Authentication Service]
+    C --> E[Project Management]
+    C --> F[Project Intelligence Engine]
 
-**Separation of concerns:** Keep frontend presentation, backend logic, and execution infrastructure distinct.
+    F --> G[Static Source Analyzer]
+    F --> H[Live Browser Explorer]
 
-**Asynchronous execution:** Avoid tying long-running browser tests to the lifetime of a single HTTP request.
+    G --> I[Application Evidence]
+    H --> I
 
-**Modularity:** Allow individual components to be developed and improved independently.
+    I --> J[AI Context Selection]
+    J --> K[Groq or Gemini]
 
-**Observability:** Make execution states, failures, and available diagnostic information accessible to users.
+    K --> L[Test Plan Validation]
+    L --> M[User Review and Approval]
 
-**Extensibility:** Create a foundation for adding new testing capabilities and integrations.
+    M --> N[Execution Dispatcher]
+
+    N --> O[Local Background Runner]
+    N --> P[Celery and Redis]
+
+    O --> Q[Playwright Execution]
+    P --> Q
+
+    Q --> R[Result Processing]
+    R --> S[Reports and Artifacts]
+
+    C <--> T[(SQLite or PostgreSQL)]
+    S --> B
+```
+
+### Architectural Components
+
+| Component | Responsibility |
+|---|---|
+| Frontend | User interaction and visualization |
+| API Layer | Request handling and application services |
+| Authentication Service | User authentication and access management |
+| Project Analyzer | Static and live application analysis |
+| Intelligence Engine | Application evidence processing |
+| AI Service | Structured test generation |
+| Context Selector | Relevant evidence selection |
+| Quality Validator | Generated plan reliability checks |
+| Test Generator | Playwright script generation |
+| Execution Worker | Background test execution |
+| Result Mapper | Step-level execution result processing |
+| Report Service | Test reports and artifacts |
+| Database | Persistent application storage |
+
+### Execution Modes
+
+#### Local Execution
+
+Suitable for development and lightweight deployments.
+
+- SQLite database
+- Local background threads
+- Local Playwright execution
+- No mandatory Redis server
+
+#### Distributed Worker Execution
+
+Supports separate background task processing.
+
+- Celery workers
+- Redis message broker
+- Configurable database
+- Background execution management
+
+The application can fall back to local background execution when an active Celery worker is unavailable.
+
+---
+
+## 🔄 Testing Workflow
+
+### Step 1 — Create a Project
+
+Provide a running application URL, upload a source code ZIP archive or supply both.
+
+### Step 2 — Analyze the Application
+
+TestSphere examines available source code and browser evidence to generate a Project Intelligence report.
+
+### Step 3 — Define Testing Requirements
+
+Provide natural-language requirements or use the autonomous planning workflow when available.
+
+### Step 4 — Generate Test Cases
+
+The AI service generates structured testing scenarios using relevant application context.
+
+### Step 5 — Validate and Review
+
+Review generated steps, selectors, expected outcomes and quality warnings.
+
+### Step 6 — Approve the Test Plan
+
+Approve the test cases that should be executed.
+
+### Step 7 — Generate Automation Scripts
+
+The backend converts approved steps into Playwright automation code.
+
+### Step 8 — Execute Tests
+
+The execution engine launches the configured browser and performs the approved actions.
+
+### Step 9 — Analyze Results
+
+Review execution outcomes, error messages, skipped steps and available artifacts.
+
+### Step 10 — Export Reports
+
+Download structured reports for documentation, debugging and further analysis.
 
 ---
 
@@ -356,549 +718,930 @@ TestSphere uses a modular architecture intended to separate presentation, API pr
 | Technology | Purpose |
 |---|---|
 | React | Component-based user interface |
-| Vite | Frontend development and build tooling |
-| JavaScript / JSX | Frontend application logic |
+| Vite | Development server and build tooling |
+| React Router | Client-side routing |
+| JavaScript | Application logic |
+| CSS | Styling and responsive layouts |
+| GSAP | Interface animations |
+| Lucide React | Icon library |
 
 ### Backend
 
 | Technology | Purpose |
 |---|---|
-| Python | Backend programming language |
-| FastAPI | API development |
+| Python | Core application logic |
+| FastAPI | REST API development |
+| Pydantic | Request and response validation |
+| SQLAlchemy | Database ORM |
 | Uvicorn | ASGI application server |
-| LangChain | AI model and application integration |
-| LangGraph | AI workflow orchestration |
-| Jinja2 | Template-based script generation |
+| JWT | Authentication |
+| Passlib | Password hashing |
+| HTTPX | Asynchronous HTTP communication |
+| Jinja2 | Automation script generation |
+| Structlog | Structured application logging |
 
-### Automation and Infrastructure
+### Artificial Intelligence
 
 | Technology | Purpose |
 |---|---|
-| Playwright | Browser automation |
+| Groq API | Primary language model integration |
+| Google Gemini | Alternative language model integration |
+| Structured JSON Generation | Predictable AI output |
+| Custom Context Selection | Application-specific evidence retrieval |
+| Deterministic Validation | Generated test quality assessment |
+
+### Browser Automation
+
+| Technology | Purpose |
+|---|---|
+| Playwright Python | Browser inspection and exploration |
+| Playwright Test | Generated browser test execution |
+| Chromium | Default browser environment |
+| Node.js | Automation script runtime |
+
+### Database and Infrastructure
+
+| Technology | Purpose |
+|---|---|
+| SQLite | Default local database |
+| PostgreSQL | Configurable relational database |
+| Redis | Message broker and task results |
 | Celery | Background task processing |
-| Redis | Task broker and supporting infrastructure |
-| PostgreSQL | Relational database |
-| Docker | Containerization |
-| Docker Compose | Multi-service local environment |
+| Docker | Containerized infrastructure |
+| Docker Compose | Multi-service configuration |
 
-### External AI Integration
+### Testing and Evaluation
 
-The AI planning workflow can use a configured language model provider, such as Google Gemini.
-
-Provider credentials should be supplied through environment variables rather than committed to source control.
+| Technology | Purpose |
+|---|---|
+| Pytest | Backend testing |
+| Pytest Asyncio | Asynchronous testing |
+| HTTPX | API testing |
+| Playwright | Browser regression testing |
+| Custom Benchmark Harness | Retrieval and execution evaluation |
 
 ---
 
 ## 📁 Project Structure
 
-The following illustrates the expected high-level organization. The exact files and subdirectories may differ from the current repository.
+The following structure represents the expanded development architecture.
 
 ```text
 TestSphere/
 │
 ├── backend/
 │   ├── app/
+│   │   ├── api/
+│   │   │   ├── auth.py
+│   │   │   ├── projects.py
+│   │   │   ├── project_analysis.py
+│   │   │   ├── autonomous.py
+│   │   │   ├── test_plans.py
+│   │   │   ├── test_runs.py
+│   │   │   ├── artifacts.py
+│   │   │   ├── uploads.py
+│   │   │   └── ws.py
+│   │   │
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   │
+│   │   ├── services/
+│   │   │   ├── ai_service.py
+│   │   │   ├── project_analyzer.py
+│   │   │   ├── project_static_analyzer.py
+│   │   │   ├── project_live_explorer.py
+│   │   │   ├── project_matcher.py
+│   │   │   ├── project_intelligence_context.py
+│   │   │   ├── project_analysis_report.py
+│   │   │   ├── feature_strategy.py
+│   │   │   ├── plan_quality.py
+│   │   │   ├── autonomous_validation.py
+│   │   │   ├── strategy_report.py
+│   │   │   ├── test_generator.py
+│   │   │   ├── result_mapper.py
+│   │   │   ├── report_service.py
+│   │   │   ├── self_heal_service.py
+│   │   │   └── url_validator.py
+│   │   │
+│   │   ├── security/
+│   │   ├── templates/
+│   │   ├── workers/
+│   │   ├── auth.py
+│   │   ├── config.py
+│   │   ├── database.py
 │   │   └── main.py
 │   │
-│   ├── venv/
+│   ├── benchmarks/
+│   ├── migrations/
+│   ├── tests/
 │   ├── requirements.txt
-│   └── ...
+│   ├── package.json
+│   └── .env.example
 │
 ├── frontend/
 │   ├── src/
-│   ├── public/
+│   │   ├── api/
+│   │   ├── components/
+│   │   └── pages/
 │   ├── package.json
-│   ├── package-lock.json
-│   ├── vite.config.js
-│   └── ...
+│   └── vite.config.js
 │
+├── docs/
 ├── docker-compose.yml
-├── Start_TestSphere.bat
+├── start.bat
+├── .env.example
 ├── .gitignore
 └── README.md
 ```
 
 ### Directory Responsibilities
 
-**`backend/`**
+| Directory | Responsibility |
+|---|---|
+| `backend/app/api` | REST API endpoints |
+| `backend/app/models` | Database models |
+| `backend/app/schemas` | Data validation schemas |
+| `backend/app/services` | Core business and AI logic |
+| `backend/app/security` | Security assessment module |
+| `backend/app/templates` | Playwright script templates |
+| `backend/app/workers` | Background execution |
+| `backend/benchmarks` | AI evaluation framework |
+| `backend/tests` | Automated backend tests |
+| `frontend/src` | React application |
+| `docs` | Technical documentation |
 
-Contains the Python backend, API implementation, and related dependencies.
-
-**`backend/app/`**
-
-Contains the FastAPI application entry point and potentially other backend modules.
-
-**`frontend/`**
-
-Contains the React application, frontend assets, and Vite configuration.
-
-**`docker-compose.yml`**
-
-When present, defines the infrastructure services used by the local environment.
-
-**`Start_TestSphere.bat`**
-
-Provides a convenient Windows launcher for starting the backend and frontend development servers.
-
-**`README.md`**
-
-Documents the project, setup process, architecture, and usage.
-
-> The directory tree above is illustrative. Verify the repository before assuming that every optional file or module exists.
+> Some directories belong to the development implementation and may be absent from earlier repository snapshots.
 
 ---
 
 ## 🚀 Getting Started
 
-Follow these instructions to run TestSphere locally.
-
 ### Prerequisites
 
-Install the following software before starting:
+Install the following software before running TestSphere.
 
-- [Git](https://git-scm.com/)
-- [Python](https://www.python.org/downloads/)
-- [Node.js and npm](https://nodejs.org/)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), if required by your configuration.
+| Requirement | Recommended Version |
+|---|---|
+| Python | 3.12 |
+| Node.js | 22.12+ |
+| npm | Compatible with installed Node.js |
+| Git | Recent stable version |
+| Chromium | Installed through Playwright |
 
-You may also need:
+Optional infrastructure:
 
-- A configured AI provider API key.
-- PostgreSQL.
-- Redis.
-- A Playwright-compatible browser environment.
-
-The exact requirements depend on which features you want to run.
+- PostgreSQL
+- Redis
+- Docker
+- Docker Compose
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/Shrijeshkc2006/TestSphere
-```
-
-Navigate into the project:
-
-```bash
+git clone https://github.com/Shrijeshkc2006/TestSphere.git
 cd TestSphere
 ```
 
-Replace the placeholder with your actual GitHub repository URL.
-
 ### 2. Set Up the Backend
 
-Navigate to the backend directory:
+Navigate to the backend directory.
 
 ```bash
 cd backend
 ```
 
-Create a Python virtual environment:
+Create a Python virtual environment.
 
 ```bash
 python -m venv venv
 ```
 
-Activate it on Windows PowerShell:
+Activate the virtual environment.
+
+#### Windows PowerShell
 
 ```powershell
 .\venv\Scripts\Activate.ps1
 ```
 
-Install backend dependencies:
+#### Linux / macOS
 
 ```bash
-pip install -r requirements.txt
+source venv/bin/activate
 ```
 
-If the repository uses a different dependency file, follow its actual configuration.
+Install Python dependencies.
 
-### 3. Configure Environment Variables
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt "bcrypt==4.0.1"
+```
 
-Create the required environment configuration for the backend.
+### 3. Install Playwright Dependencies
 
-For example, an application might require settings for:
+Install Chromium for the Python browser inspection tools.
 
-- AI provider credentials.
-- Database connection.
-- Redis connection.
-- CORS origins.
-- Application secrets.
+```bash
+python -m playwright install chromium
+```
 
-Use the actual environment variable names expected by the code.
+Install the Node.js automation dependencies.
 
-**Do not commit API keys, passwords, or production secrets to GitHub.**
+```bash
+npm ci
+npx playwright install chromium
+```
 
-### 4. Start the Backend
+Both installations are required because Python-based browser inspection and Node.js-based test execution can use different Playwright browser builds.
 
-From the `backend/` directory, run:
+### 4. Configure Environment Variables
+
+Create a backend environment file from the example.
+
+#### Windows PowerShell
 
 ```powershell
+Copy-Item .env.example .env
+```
+
+#### Linux / macOS
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and configure the required credentials.
+
+### 5. Start the Backend Server
+
+```bash
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-If startup succeeds, the API will be available at:
+The backend should now be available at:
 
 ```text
 http://localhost:8000
 ```
 
-Interactive API documentation is available at:
+### 6. Set Up the Frontend
 
-```text
-http://localhost:8000/docs
-```
-
-### 5. Set Up the Frontend
-
-Open a second terminal and navigate to the project root:
-
-```powershell
-cd "$HOME\Desktop\TestSphere\frontend"
-```
-
-Install frontend dependencies:
+Open another terminal from the repository root.
 
 ```bash
-npm install
-```
-
-Start the development server:
-
-```bash
+cd frontend
+npm ci
 npm run dev
 ```
 
-Vite normally serves the frontend at:
+Open the application using the URL displayed by Vite.
 
 ```text
 http://localhost:5173
 ```
 
-If that port is occupied, Vite may select another port and display it in the terminal.
+### 7. Verify the Installation
 
-### 6. Start Infrastructure Services
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend | http://localhost:8000 |
+| Health Check | http://localhost:8000/api/health |
+| Swagger UI | http://localhost:8000/api/docs |
+| ReDoc | http://localhost:8000/api/redoc |
 
-If the repository contains a working Docker Compose configuration for PostgreSQL and Redis, start those services from the project root:
+---
 
-```bash
-docker compose up -d
-```
+## ⚡ One-Click Startup for Windows
 
-Confirm that the services started successfully:
+TestSphere includes a Windows startup script for convenient local development.
 
-```bash
-docker compose ps
-```
-
-This command does not automatically start a Celery worker unless the Compose configuration defines one.
-
-### 7. Start the Background Worker
-
-If the project requires Celery for test execution, activate the backend virtual environment and start the worker using the Celery application path defined in the repository.
-
-For example, a project configured with `app.celery_app` might use:
+After completing the initial dependency installation and configuration, run:
 
 ```powershell
-python -m celery -A app.celery_app worker --loglevel=info --pool=solo
+.\start.bat
 ```
 
-This is an example, not a guaranteed command for the current repository. The Celery application path and worker configuration must match the actual implementation.
+The script starts:
 
-On Windows, `--pool=solo` can be useful for local development, but production workers should be configured according to the deployment environment.
+- FastAPI backend server
+- React frontend development server
+
+You can also double-click `start.bat` from the project directory.
+
+> The startup script assumes that the virtual environment and frontend dependencies have already been installed.
 
 ---
 
-## ⚡ Running TestSphere with One Click on Windows
+## 🔧 Environment Configuration
 
-TestSphere includes a Windows batch launcher named `Start_TestSphere.bat`.
+The backend uses environment variables for application configuration.
 
-When configured correctly, it can start the backend and frontend in separate terminal windows and open the application in the browser.
+Example configuration:
 
-### Usage
+```env
+# Application
+APP_ENV=development
+SECRET_KEY=replace_with_a_secure_random_secret
 
-1. Navigate to the project root.
-2. Double-click `Start_TestSphere.bat`.
-3. Wait for the frontend and backend servers to start.
-4. Open the application at `http://localhost:5173`.
+# Database
+DATABASE_URL=sqlite+aiosqlite:///./testsphere.db
+DATABASE_URL_SYNC=sqlite:///./testsphere.db
 
-### Important Notes
+# AI Provider
+AI_PROVIDER=groq
+AI_DOM_GROUNDING_ENABLED=true
 
-- Keep the server terminal windows open while using the application.
-- Start Docker services separately if the launcher does not start them.
-- Start the Celery worker separately if background execution requires it.
-- Closing the browser tab does not automatically stop the servers.
+# Groq
+GROQ_API_KEY=your_groq_api_key
+GROQ_MODEL=openai/gpt-oss-120b
 
----
+# Google Gemini
+GOOGLE_API_KEY=your_google_api_key
 
-## 🧪 Testing Workflow
+# Redis
+REDIS_URL=redis://localhost:6379/0
+CELERY_BROKER_URL=redis://localhost:6379/0
+CELERY_RESULT_BACKEND=redis://localhost:6379/1
 
-TestSphere is intended to support an AI-assisted testing process.
+# Browser Automation
+PLAYWRIGHT_BROWSER=chromium
+TEST_TIMEOUT_SECONDS=120
+PLAYWRIGHT_ACTION_TIMEOUT_MS=5000
+PLAYWRIGHT_NAVIGATION_TIMEOUT_MS=10000
 
-### Example: Testing a Login Page
+# File Storage
+UPLOAD_DIR=./uploads
+MAX_UPLOAD_SIZE_MB=100
+ARTIFACT_DIR=./artifacts
 
-Suppose the target application contains a login page.
-
-A user might submit the following requirements:
-
-```text
-Test the login page.
-
-1. Verify that the login form loads.
-2. Check validation for empty fields.
-3. Verify rejection of invalid credentials.
-4. Verify successful login with valid credentials.
-5. Check redirection after successful authentication.
-6. Verify that unauthenticated users cannot access
-   protected pages.
-7. Report failed assertions and execution errors.
+# Demo Mode
+DEMO_MODE=false
 ```
 
-The intended workflow is:
+Generate a secure application secret using:
 
-1. Submit the requirements.
-2. Generate a structured test plan.
-3. Review the generated test scenarios.
-4. Approve the plan where approval controls are implemented.
-5. Generate the browser automation scripts.
-6. Execute the tests against an authorized target.
-7. Inspect the outcomes and diagnostic information.
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
 
-### Example Test Scenarios
+### Environment Variable Reference
 
-| Scenario | Expected Outcome |
+| Variable | Description |
 |---|---|
-| Login page loads | Page renders successfully |
-| Empty credentials | Validation is displayed |
-| Invalid credentials | Authentication is rejected |
-| Valid credentials | Login succeeds |
-| Protected page without authentication | Access is restricted |
-| Failed assertion | Test is marked as failed |
-| Unreachable target | Execution reports an error |
+| `SECRET_KEY` | JWT signing secret |
+| `DATABASE_URL` | Asynchronous database connection |
+| `DATABASE_URL_SYNC` | Synchronous database connection |
+| `AI_PROVIDER` | Selected AI provider |
+| `GROQ_API_KEY` | Groq API credentials |
+| `GOOGLE_API_KEY` | Gemini API credentials |
+| `AI_DOM_GROUNDING_ENABLED` | Enables browser evidence for planning |
+| `REDIS_URL` | Redis connection |
+| `PLAYWRIGHT_BROWSER` | Browser selection |
+| `TEST_TIMEOUT_SECONDS` | Test execution timeout |
+| `DEMO_MODE` | Enables supported demonstration fallbacks |
 
-These are example acceptance criteria for a login-testing workflow. They are not a claim that every scenario is already implemented or passing.
+### Selecting an AI Provider
+
+#### Groq
+
+```env
+AI_PROVIDER=groq
+GROQ_API_KEY=your_api_key
+```
+
+#### Google Gemini
+
+```env
+AI_PROVIDER=gemini
+GOOGLE_API_KEY=your_api_key
+```
+
+Restart the backend after changing environment variables.
+
+### Demo Mode
+
+For supported demonstration workflows without configured AI credentials:
+
+```env
+DEMO_MODE=true
+```
+
+Leave the selected provider key unset to exercise the missing-key fallback.
+
+Demo responses are sample outputs and should not be used to evaluate actual AI generation quality.
+
+> Never commit `.env` files, API keys, authentication secrets or database credentials to GitHub.
+
+---
+
+## 🧪 Example Use Case
+
+Consider an e-commerce application with authentication, product search, shopping cart and checkout functionality.
+
+### User Requirement
+
+> Test the shopping cart functionality. Verify that users can add products, update quantities, remove products and proceed to checkout. Confirm that unauthenticated users are redirected to the login page when required.
+
+### Potential Generated Test Scenarios
+
+| Test ID | Test Scenario | Type | Priority |
+|---|---|---|---|
+| TC-001 | Add a product to the cart | Positive | High |
+| TC-002 | Update product quantity | Positive | High |
+| TC-003 | Remove a product from the cart | Positive | High |
+| TC-004 | Verify empty cart behaviour | Edge Case | Medium |
+| TC-005 | Verify invalid product quantity | Negative | Medium |
+| TC-006 | Verify cart subtotal | Functional | High |
+| TC-007 | Verify guest checkout behaviour | Functional | High |
+| TC-008 | Verify login navigation | Functional | High |
+
+These scenarios are illustrative. Actual generated scenarios depend on available application evidence and the supplied requirements.
+
+### Example Generated Playwright Test
+
+```javascript
+const { test, expect } = require('@playwright/test');
+
+test('Verify guest checkout behaviour', async ({ page }) => {
+    await page.goto('http://localhost:3000/products');
+
+    await page.getByRole('button', {
+        name: 'Add to Cart'
+    }).first().click();
+
+    await page.getByRole('link', {
+        name: 'Cart'
+    }).click();
+
+    await page.getByRole('button', {
+        name: 'Checkout'
+    }).click();
+
+    await expect(
+        page.getByText('Please sign in to continue')
+    ).toBeVisible();
+});
+```
+
+### Example Execution Report
+
+| Metric | Example Result |
+|---|---:|
+| Total Test Cases | 8 |
+| Passed | 6 |
+| Failed | 1 |
+| Skipped | 1 |
+| Pass Rate | 75% |
+
+The above execution results demonstrate the reporting format and are not measured project benchmark results.
 
 ---
 
 ## 📚 API Documentation
 
-TestSphere uses FastAPI for its backend.
+TestSphere exposes REST APIs through FastAPI.
 
-When the backend is running locally, visit:
+Interactive documentation is automatically generated and available when the backend is running.
 
-**Swagger UI:** `http://localhost:8000/docs`
+### Swagger UI
 
-**ReDoc:** `http://localhost:8000/redoc`
+```text
+http://localhost:8000/api/docs
+```
 
-These interfaces display the API routes and request schemas exposed by the running application.
+### ReDoc
 
-The available endpoints depend on the current backend implementation.
+```text
+http://localhost:8000/api/redoc
+```
 
-Potential API responsibilities include:
+### OpenAPI Schema
 
-- Receiving testing requirements.
-- Generating test plans.
-- Submitting test executions.
-- Retrieving execution status.
-- Returning test results.
-- Supporting live execution updates.
+```text
+http://localhost:8000/api/openapi.json
+```
 
-Refer to the generated API documentation for the actual endpoints available in your build.
+### Major API Groups
+
+| API Group | Purpose |
+|---|---|
+| `/api/auth` | Authentication |
+| `/api/projects` | Project management and analysis |
+| `/api/uploads` | Source code uploads |
+| `/api/test-plans` | Test generation and management |
+| `/api/test-runs` | Test execution |
+| `/api/artifacts` | Reports and artifacts |
+| `/ws` | WebSocket communication |
+
+### Selected API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/health` | Backend health check |
+| POST | `/api/projects/analyze-and-create` | Analyze inputs and create a project |
+| POST | `/api/projects/{project_id}/analyze` | Analyze an existing project |
+| GET | `/api/projects/{project_id}/analysis` | Retrieve project intelligence |
+| GET | `/api/projects/{project_id}/analysis/history` | Retrieve analysis history |
+| POST | `/api/test-plans/generate` | Generate a test plan |
+| GET | `/api/test-plans/{plan_id}` | Retrieve a test plan |
+| PATCH | `/api/test-plans/{plan_id}/approve` | Approve a test plan |
+| POST | `/api/test-plans/{plan_id}/generate-code` | Generate automation code |
+| POST | `/api/test-runs` | Start a test run |
+| GET | `/api/test-runs/{run_id}` | Retrieve execution results |
+| POST | `/api/test-runs/{run_id}/cancel` | Cancel a test run |
+
+Refer to the interactive API documentation for authentication requirements and request schemas.
 
 ---
 
-## 🔐 Security Considerations
+## 📈 AI Benchmarking
 
-Automated testing systems can interact with websites and execute generated code, so security must be considered from the beginning.
+> **Development Feature:** The benchmark framework is available in checkouts containing `backend/benchmarks/`.
 
-### Protect Credentials
+TestSphere includes an offline evaluation framework to measure application evidence retrieval and browser execution reliability.
 
-- Store API keys and database credentials in environment variables or a secret manager.
-- Never commit `.env` files containing real credentials.
-- Avoid exposing private credentials in logs or browser responses.
+The objective is to establish measurable baselines before introducing additional machine learning models.
 
-### Restrict Target Applications
+### Benchmark Dataset
 
-- Run tests only against applications you own or are authorized to test.
-- Validate target URLs.
-- Consider blocking access to private network addresses and cloud metadata endpoints.
-- Apply appropriate network isolation to browser workers.
+| Metric | Value |
+|---|---:|
+| Synthetic Applications | 5 |
+| Labelled Requirements | 30 |
+| Development Applications | 2 |
+| Validation Applications | 2 |
+| Reserved Evaluation Applications | 1 |
+| Evaluated Retrieval Queries | 24 |
+| Executed Browser Scenarios | 24 |
 
-### Review Generated Scripts
+### Evidence Retrieval Performance
 
-AI-generated code should not be treated as inherently safe.
+| Metric | Development | Validation | Combined |
+|---|---:|---:|---:|
+| Top-1 Selector Accuracy | 8/12 | 7/12 | **62.5%** |
+| Top-3 Selector Accuracy | 9/12 | 10/12 | **79.2%** |
+| Mean Reciprocal Rank | 0.7625 | 0.7133 | **0.7379** |
 
-- Review generated scripts before execution.
-- Avoid running untrusted code with unrestricted operating-system permissions.
-- Isolate browser execution from sensitive host resources.
-- Restrict destructive operations unless explicitly authorized.
+### Browser Execution Evaluation
 
-### Protect the API
+| Evaluation Category | Measured Result |
+|---|---:|
+| Original and cosmetic scenarios passed | 8/8 |
+| Clearly incorrect outcomes detected | 4/4 |
+| Misleading text outcomes detected | 0/4 |
+| Renamed controls causing locator failures | 4/4 |
+| Removed controls causing locator failures | 4/4 |
 
-A public deployment should include appropriate authentication, authorization, rate limiting, input validation, and execution limits.
+The initial benchmark identified opportunities to improve semantic retrieval, assertion precision and selector recovery.
 
-### Manage Test Data
+These results measure controlled synthetic scenarios. They do not represent overall production accuracy or independently verified model performance.
 
-Use dedicated test accounts and non-production data whenever possible.
+### Running the Benchmark
 
-These are recommended security practices; their implementation must be verified in the deployed application.
+Navigate to the backend directory and activate the virtual environment.
+
+```bash
+cd backend
+```
+
+Run the retrieval benchmark:
+
+```bash
+python -m benchmarks.baseline
+```
+
+Run the browser evaluation:
+
+```bash
+python -m benchmarks.baseline --browser
+```
+
+Run validation scenarios:
+
+```bash
+python -m benchmarks.baseline --split validation --browser
+```
+
+Export evaluation results:
+
+```bash
+python -m benchmarks.baseline --browser --output artifacts/dev-current.json
+```
+
+### Planned Evaluation Metrics
+
+- Top-1 and Top-3 retrieval accuracy
+- Mean Reciprocal Rank
+- Precision and Recall
+- F1-score
+- Incorrect healing rate
+- Requirement coverage
+- False-pass rate
+- Defect detection rate
+- Inference latency
+- AI API consumption
+
+---
+
+## 🧪 Running Automated Tests
+
+TestSphere includes automated backend tests covering application analysis, AI integration, test generation and browser execution behaviour.
+
+### Run Backend Tests
+
+```bash
+cd backend
+python -m pytest -v
+```
+
+### Run Specific Test Suites
+
+```bash
+python -m pytest tests/test_prompt_token_budget.py -v
+```
+
+```bash
+python -m pytest tests/test_step_result_mapping.py -v
+```
+
+```bash
+python -m pytest tests/test_locator_and_scenario_execution.py -v
+```
+
+```bash
+python -m pytest tests/test_feature_strategy_quality.py -v
+```
+
+### Build the Frontend
+
+```bash
+cd frontend
+npm run build
+```
+
+### Run Frontend Linting
+
+```bash
+npm run lint
+```
+
+---
+
+## 🔐 Security and Privacy
+
+TestSphere processes application source code, browser content, testing requirements and execution artifacts.
+
+Users should follow appropriate security practices when operating the platform.
+
+### Credential Protection
+
+- Store credentials in environment variables.
+- Use strong and unique application secrets.
+- Avoid committing sensitive configuration files.
+- Rotate exposed API keys immediately.
+
+### Authorized Testing
+
+- Test applications you own or have permission to assess.
+- Prefer development and staging environments.
+- Use dedicated testing accounts.
+- Review generated actions before execution.
+
+### Source Code Privacy
+
+- Remove sensitive files before uploading source archives.
+- Avoid uploading production credentials.
+- Review application evidence before using external AI providers.
+- Understand the data handling policies of configured AI services.
+
+### Execution Safety
+
+- Review generated test plans.
+- Avoid destructive operations against production systems.
+- Configure appropriate execution timeouts.
+- Restrict access to reports and execution artifacts.
+- Isolate browser workers before shared deployment.
 
 ---
 
 ## ⚠️ Current Limitations
 
-TestSphere is an evolving MVP.
+TestSphere is under active development.
 
-The following areas should be validated before the application is treated as production-ready.
+The following limitations remain relevant.
 
-### AI Planning Quality
+### AI Generation Accuracy
 
-Generated test plans may require human review to ensure that they match the intended requirements.
+AI-generated test plans may contain incorrect assumptions, unsupported actions or unsuitable assertions.
 
-### Generated Code Reliability
+### Application Analysis Coverage
 
-Generated Playwright scripts may require adjustments when target applications have unusual layouts, dynamic content, authentication requirements, or unstable selectors.
+Static analysis depends on recognised application patterns and supported technologies. Dynamically constructed routes and complex application structures may require additional review.
 
-### Browser Execution Environment
+### Dynamic User Interfaces
 
-Browser automation requires compatible browsers and operating-system dependencies.
+Frequently changing selectors and dynamically rendered components may affect automation reliability.
 
-### Background Processing
+### Authentication-Dependent Workflows
 
-Celery execution depends on the correct worker configuration, a reachable Redis broker, and working task definitions.
+Complex authentication flows, multi-factor authentication and restricted application pages may require additional configuration.
 
-### Real-Time Updates
+### Assertion Precision
 
-WebSocket status reporting depends on correct backend and frontend integration.
+Substring-based assertions can produce false positives when incorrect application messages contain expected text.
 
-### Persistence
+### Security Assessment Coverage
 
-Reliable result history depends on the configured database, models, and persistence workflow.
+The security module evaluates selected evidence and cannot guarantee comprehensive vulnerability discovery.
+
+### Machine Learning Capabilities
+
+Custom fine-tuned models, hybrid semantic retrieval and trained failure classification remain planned improvements.
 
 ### Deployment
 
-Local development success does not guarantee that the same application will work in a cloud environment.
-
-Production deployment requires appropriate configuration for environment variables, database connectivity, CORS, browser dependencies, worker processes, and network access.
-
-**The MVP should be evaluated against actual execution results rather than the presence of individual components in the architecture.**
+Production deployment requires additional infrastructure hardening, worker isolation, monitoring and scalability evaluation.
 
 ---
 
-## 🗺️ Future Roadmap
+## 🗺️ Development Roadmap
 
-The following roadmap outlines potential improvements.
+### Phase 1 — Core Testing Platform
 
-These are proposed development goals, not claims that the features already exist.
+- [x] User authentication
+- [x] Project management
+- [x] Natural-language test generation
+- [x] Structured test plans
+- [x] Playwright automation
+- [x] Background test execution
+- [x] Step-level result tracking
+- [x] HTML and JSON reporting
 
-### Phase 1 — Core Stability
+### Phase 2 — Application Intelligence
 
-- [ ] Stabilize the complete requirement-to-execution workflow.
-- [ ] Improve test-plan validation.
-- [ ] Validate generated Playwright scripts.
-- [ ] Improve execution error handling.
-- [ ] Ensure failed tests are reported accurately.
-- [ ] Verify persistence of test results.
+- [x] Source code ZIP analysis
+- [x] Static application analysis
+- [x] Live browser exploration
+- [x] Component discovery
+- [x] Application route identification
+- [x] API endpoint discovery
+- [x] Source-to-DOM matching
+- [x] Project Intelligence reports
+- [x] Context-aware AI generation
+- [x] Token budget management
 
-### Phase 2 — Better Reporting
+### Phase 3 — Advanced Testing Capabilities
 
-- [ ] Add detailed execution summaries.
-- [ ] Improve failure diagnostics.
-- [ ] Integrate screenshots into reports.
-- [ ] Add execution duration metrics.
-- [ ] Improve access to execution logs.
+Development implementation:
 
-### Phase 3 — Testing Capabilities
+- [x] Autonomous testing strategy generation
+- [x] Evidence-backed test scenarios
+- [x] Test strategy validation
+- [x] Human approval workflow
+- [x] Local security assessment
+- [x] AI evaluation framework
+- [x] Synthetic benchmark dataset
 
-- [ ] Expand support for complex web interactions.
-- [ ] Improve handling of dynamic page elements.
-- [ ] Add reusable test scenarios.
-- [ ] Improve support for authenticated applications.
-- [ ] Introduce regression-testing workflows.
+### Phase 4 — Retrieval-Augmented Generation
 
-### Phase 4 — Reliability and Security
+- [ ] Local sentence embedding models
+- [ ] Semantic application knowledge retrieval
+- [ ] Hybrid keyword and vector search
+- [ ] Project-specific vector storage
+- [ ] Cross-Encoder reranking
+- [ ] Semantic duplicate detection
+- [ ] Retrieval accuracy evaluation
 
-- [ ] Improve isolation of browser workers.
-- [ ] Add execution timeouts and resource limits.
-- [ ] Strengthen API authentication and authorization.
-- [ ] Improve target URL validation.
-- [ ] Add structured monitoring and diagnostics.
+### Phase 5 — Custom Machine Learning Models
 
-### Phase 5 — Deployment and Scalability
+- [ ] Fine-tuned UI element matching model
+- [ ] AI-powered self-healing suggestions
+- [ ] Test failure classification
+- [ ] Test case quality prediction
+- [ ] Flaky test prediction
+- [ ] Intelligent test prioritisation
+- [ ] Requirement coverage analysis
 
-- [ ] Deploy the frontend and backend.
-- [ ] Configure hosted PostgreSQL and Redis.
-- [ ] Deploy background workers.
-- [ ] Validate Playwright execution in the hosting environment.
-- [ ] Add continuous integration and automated regression checks.
-- [ ] Improve deployment documentation.
+### Phase 6 — Computer Vision
+
+- [ ] Visual regression testing
+- [ ] Screenshot comparison
+- [ ] Layout defect detection
+- [ ] Image similarity evaluation
+- [ ] Deep learning-based visual comparison
+
+### Phase 7 — Advanced AI and MLOps
+
+- [ ] Custom test generation dataset
+- [ ] Domain-specific language model fine-tuning
+- [ ] LoRA and QLoRA experimentation
+- [ ] Model versioning
+- [ ] Experiment tracking
+- [ ] Model performance monitoring
+- [ ] Automated evaluation pipelines
+
+### Phase 8 — Production and Scalability
+
+- [ ] Production deployment
+- [ ] CI/CD integration
+- [ ] Distributed browser execution
+- [ ] Enhanced worker isolation
+- [ ] Infrastructure monitoring
+- [ ] Team collaboration
+- [ ] Advanced regression testing workflows
 
 ---
 
 ## 🤝 Contributing
 
-Contributions, bug reports, and suggestions can help improve TestSphere.
+Contributions, bug reports, feature suggestions and documentation improvements are welcome.
 
 ### How to Contribute
 
 1. Fork the repository.
-2. Create a feature branch.
-3. Make your changes.
-4. Test your changes locally.
-5. Commit your work.
-6. Open a pull request describing the changes.
-
-Example:
+2. Create a new feature branch.
+3. Implement your changes.
+4. Test your implementation.
+5. Commit your changes.
+6. Push your feature branch.
+7. Open a pull request.
 
 ```bash
 git checkout -b feature/your-feature-name
 ```
 
-After making and testing your changes:
-
 ```bash
-git add .
-git commit -m "Add: describe your changes"
+git add <changed-files>
+git commit -m "Add: your feature description"
 git push origin feature/your-feature-name
 ```
 
-When contributing, please:
+### Contribution Guidelines
 
-- Keep changes focused.
-- Avoid committing credentials or generated secrets.
-- Include reproduction steps for bug reports.
+- Maintain clean and readable code.
+- Follow the existing project architecture.
+- Include appropriate automated tests.
 - Document configuration changes.
-- Test relevant functionality before submitting a pull request.
+- Avoid committing credentials or private data.
+- Include reproducible examples for reported issues.
+- Explain the expected behaviour of new features.
 
 ---
 
 ## 👨‍💻 Author
 
-**Shrijesh Kumar**
+### Shrijesh Kumar Choubey
 
-Computer Science Engineering — Artificial Intelligence and Machine Learning
+**B.Tech. Computer Science and Engineering**  
+**Artificial Intelligence and Machine Learning**
 
-TestSphere is a project focused on exploring the intersection of AI, full-stack development, and automated software testing.
+GLA University, Mathura
 
-The project brings together AI workflow orchestration, API development, browser automation, background processing, and database-backed application architecture.
+TestSphere is an independent software engineering project exploring the intersection of artificial intelligence, automated software testing, application intelligence and full-stack development.
+
+The project is designed to develop practical experience in:
+
+- Artificial Intelligence
+- Machine Learning
+- Software Engineering
+- Backend Architecture
+- Full-Stack Development
+- Browser Automation
+- Application Analysis
+- Distributed Task Processing
+- Software Quality Assurance
+
+[![GitHub](https://img.shields.io/badge/GitHub-Shrijeshkc2006-181717?style=for-the-badge&logo=github)](https://github.com/Shrijeshkc2006)
 
 ---
 
 ## 📄 License
 
-A license has not yet been specified in this README.
+A license has not yet been specified for this repository.
 
-Before publishing the repository for reuse, choose an appropriate license and add a `LICENSE` file to the repository.
-
-Until then, do not assume that the code is available for unrestricted reuse, redistribution, or commercial use.
+Please contact the author for permission regarding reuse, redistribution or commercial use.
 
 ---
 
 <div align="center">
 
-### TestSphere
+## ⭐ Support TestSphere
 
-**From natural-language requirements to automated testing.**
+If you find this project interesting or useful, consider giving the repository a star.
 
-*Build smarter. Test faster. Ship with confidence.*
+Your feedback and suggestions are always appreciated.
+
+<br/>
+
+# 🧪 TestSphere
+
+**Intelligent Application Analysis. Smarter Test Generation. Reliable Automation.**
+
+*Built with Python, React, FastAPI, Playwright and Artificial Intelligence.*
+
+<br/>
+
+[⬆ Back to Top](#-testsphere)
 
 </div>
